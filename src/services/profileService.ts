@@ -1,0 +1,680 @@
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  runTransaction,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+import { getShopItem, type EquippedGear } from '../game/shopCatalog';
+import type { FriendLeaderboardEntry, PlayerProfile, RunStats } from '../game/types';
+import { getFirebaseAuth, getFirebaseDb, getGoogleProvider, isFirebaseConfigured } from './firebase';
+
+const PROFILE_STORAGE_KEY = 'liroy_run_profile_v2';
+const LEGACY_HIGH_SCORE_KEY = 'liroy_run_highscore';
+const LOCAL_FRIENDS_KEY = 'liroy_run_local_friends_v1';
+
+const SAMPLE_PIER_RIVALS: ReadonlyArray<FriendLeaderboardEntry> = [
+  {
+    uid: 'rival_avi',
+    username: 'avi_hadayag',
+    displayName: 'אבי הדייג',
+    photoURL: null,
+    highScore: 980,
+    bestDistance: 460,
+    equipped: { hat: 'hat_captain', glasses: 'glasses_shades', rod: 'rod_gold' },
+    isCurrentUser: false,
+    isSampleRival: true,
+  },
+  {
+    uid: 'rival_noa',
+    username: 'noa_hummus',
+    displayName: 'נועה חומוס',
+    photoURL: null,
+    highScore: 640,
+    bestDistance: 315,
+    equipped: { hat: 'hat_straw', vest: 'vest_hummus', trail: 'trail_hummus' },
+    isCurrentUser: false,
+    isSampleRival: true,
+  },
+  {
+    uid: 'rival_danny',
+    username: 'danny_banana',
+    displayName: 'דני בננה',
+    photoURL: null,
+    highScore: 390,
+    bestDistance: 195,
+    equipped: { glasses: 'glasses_snorkel', trail: 'trail_ocean' },
+    isCurrentUser: false,
+    isSampleRival: true,
+  },
+];
+
+function randomChars(length: number, alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'): string {
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out;
+}
+
+export function normalizeUsername(raw: string): string {
+  return raw.trim().replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+}
+
+export function validateUsername(raw: string): { valid: boolean; normalized: string; error?: string } {
+  const normalized = normalizeUsername(raw);
+  if (normalized.length < 3) {
+    return { valid: false, normalized, error: 'שם משתמש חייב להכיל לפחות 3 תווים באנגלית או מספרים' };
+  }
+  if (normalized.length > 16) {
+    return { valid: false, normalized, error: 'שם משתמש יכול להכיל עד 16 תווים' };
+  }
+  if (!/^[a-z0-9_]+$/.test(normalized)) {
+    return { valid: false, normalized, error: 'מותר להשתמש באותיות אנגלית, מספרים וקו תחתון בלבד' };
+  }
+  return { valid: true, normalized };
+}
+
+function readLegacyHighScore(): number {
+  try {
+    const raw = localStorage.getItem(LEGACY_HIGH_SCORE_KEY);
+    const val = raw ? parseInt(raw, 10) : 0;
+    return Number.isFinite(val) && val > 0 ? val : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function createGuestProfile(): PlayerProfile {
+  const suffix = randomChars(4, '0123456789');
+  const code = `LR-${randomChars(4)}`;
+  return {
+    uid: `guest_${suffix}_${Date.now().toString(36)}`,
+    isGuest: true,
+    email: null,
+    displayName: 'לירוי אורח',
+    photoURL: null,
+    username: `liroy_${suffix}`,
+    friendCode: code,
+    highScore: readLegacyHighScore(),
+    bestDistance: 0,
+    coinsBalance: 0,
+    ownedItems: [],
+    equipped: {},
+    friends: [],
+    lastUpdated: Date.now(),
+  };
+}
+
+function sanitizeEquipped(raw: unknown): EquippedGear {
+  if (!raw || typeof raw !== 'object') return {};
+  const obj = raw as Record<string, unknown>;
+  const out: EquippedGear = {};
+  for (const cat of ['hat', 'glasses', 'vest', 'rod', 'trail'] as const) {
+    const id = obj[cat];
+    if (typeof id === 'string' && getShopItem(id)) {
+      out[cat] = id;
+    }
+  }
+  return out;
+}
+
+export function loadLocalProfile(): PlayerProfile {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) {
+      const fresh = createGuestProfile();
+      saveLocalProfile(fresh);
+      return fresh;
+    }
+    const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
+    const fallback = createGuestProfile();
+    const legacyBest = readLegacyHighScore();
+    const profile: PlayerProfile = {
+      uid: typeof parsed.uid === 'string' && parsed.uid ? parsed.uid : fallback.uid,
+      isGuest: parsed.isGuest !== false,
+      email: typeof parsed.email === 'string' ? parsed.email : null,
+      displayName: typeof parsed.displayName === 'string' && parsed.displayName ? parsed.displayName : 'לירוי אורח',
+      photoURL: typeof parsed.photoURL === 'string' ? parsed.photoURL : null,
+      username: typeof parsed.username === 'string' && parsed.username ? normalizeUsername(parsed.username) || fallback.username : fallback.username,
+      friendCode: typeof parsed.friendCode === 'string' && parsed.friendCode ? parsed.friendCode.toUpperCase() : fallback.friendCode,
+      highScore: Math.max(legacyBest, Number.isFinite(parsed.highScore) ? Number(parsed.highScore) : 0),
+      bestDistance: Math.max(0, Number.isFinite(parsed.bestDistance) ? Number(parsed.bestDistance) : 0),
+      coinsBalance: Math.max(0, Math.floor(Number.isFinite(parsed.coinsBalance) ? Number(parsed.coinsBalance) : 0)),
+      ownedItems: Array.isArray(parsed.ownedItems)
+        ? Array.from(new Set(parsed.ownedItems.filter((x): x is string => typeof x === 'string')))
+        : [],
+      equipped: sanitizeEquipped(parsed.equipped),
+      friends: Array.isArray(parsed.friends)
+        ? Array.from(new Set(parsed.friends.filter((x): x is string => typeof x === 'string')))
+        : [],
+      lastUpdated: Number.isFinite(parsed.lastUpdated) ? Number(parsed.lastUpdated) : Date.now(),
+    };
+    return profile;
+  } catch {
+    return createGuestProfile();
+  }
+}
+
+export function saveLocalProfile(profile: PlayerProfile): void {
+  try {
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+    localStorage.setItem(LEGACY_HIGH_SCORE_KEY, String(Math.max(0, Math.floor(profile.highScore))));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadLocalCustomFriends(): FriendLeaderboardEntry[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_FRIENDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as FriendLeaderboardEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalCustomFriends(entries: FriendLeaderboardEntry[]): void {
+  try {
+    localStorage.setItem(LOCAL_FRIENDS_KEY, JSON.stringify(entries));
+  } catch {
+    // ignore
+  }
+}
+
+async function syncProfileToFirestore(profile: PlayerProfile): Promise<void> {
+  if (profile.isGuest || !isFirebaseConfigured) return;
+  const db = getFirebaseDb();
+  if (!db) return;
+  try {
+    await setDoc(
+      doc(db, 'users', profile.uid),
+      {
+        uid: profile.uid,
+        displayName: profile.displayName,
+        photoURL: profile.photoURL,
+        username: profile.username,
+        friendCode: profile.friendCode,
+        highScore: profile.highScore,
+        bestDistance: profile.bestDistance,
+        coinsBalance: profile.coinsBalance,
+        ownedItems: profile.ownedItems,
+        equipped: profile.equipped,
+        friends: profile.friends,
+        lastUpdated: profile.lastUpdated,
+      },
+      { merge: true }
+    );
+  } catch {
+    // Graceful offline tolerance — localStorage remains source of truth until back online
+  }
+}
+
+async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
+  const local = loadLocalProfile();
+  const db = getFirebaseDb();
+
+  const defaultUsername = normalizeUsername(
+    (user.email?.split('@')[0] ?? user.displayName ?? `liroy_${user.uid.slice(0, 4)}`).slice(0, 14)
+  ) || `liroy_${user.uid.slice(0, 4).toLowerCase()}`;
+
+  let merged: PlayerProfile = {
+    uid: user.uid,
+    isGuest: false,
+    email: user.email,
+    displayName: user.displayName || local.displayName || 'שחקן לירוי',
+    photoURL: user.photoURL,
+    username: local.isGuest ? defaultUsername : local.username,
+    friendCode: local.friendCode || `LR-${randomChars(4)}`,
+    highScore: local.highScore,
+    bestDistance: local.bestDistance,
+    coinsBalance: local.coinsBalance,
+    ownedItems: local.ownedItems.slice(),
+    equipped: { ...local.equipped },
+    friends: local.isGuest ? [] : local.friends.slice(),
+    lastUpdated: Date.now(),
+  };
+
+  if (db) {
+    try {
+      const ref = doc(db, 'users', user.uid);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        const remote = snap.data() as Partial<PlayerProfile>;
+        const unionOwned = Array.from(
+          new Set([
+            ...(Array.isArray(remote.ownedItems) ? remote.ownedItems : []),
+            ...local.ownedItems,
+          ])
+        );
+        const unionFriends = Array.from(
+          new Set([
+            ...(Array.isArray(remote.friends) ? remote.friends : []),
+            ...(local.isGuest ? [] : local.friends),
+          ])
+        );
+        merged = {
+          uid: user.uid,
+          isGuest: false,
+          email: user.email,
+          displayName: user.displayName || remote.displayName || 'שחקן לירוי',
+          photoURL: user.photoURL || remote.photoURL || null,
+          username: typeof remote.username === 'string' && remote.username ? remote.username : defaultUsername,
+          friendCode: typeof remote.friendCode === 'string' && remote.friendCode ? remote.friendCode : merged.friendCode,
+          highScore: Math.max(Number(remote.highScore || 0), local.highScore),
+          bestDistance: Math.max(Number(remote.bestDistance || 0), local.bestDistance),
+          coinsBalance: Math.max(Number(remote.coinsBalance || 0), local.coinsBalance),
+          ownedItems: unionOwned,
+          equipped: {
+            ...sanitizeEquipped(local.equipped),
+            ...sanitizeEquipped(remote.equipped),
+          },
+          friends: unionFriends,
+          lastUpdated: Date.now(),
+        };
+      }
+      await syncProfileToFirestore(merged);
+    } catch {
+      // Offline / rule fallback
+    }
+  }
+
+  saveLocalProfile(merged);
+  return merged;
+}
+
+export function subscribeAuthState(onProfile: (profile: PlayerProfile) => void): () => void {
+  const local = loadLocalProfile();
+  onProfile(local);
+
+  if (!isFirebaseConfigured) {
+    return () => undefined;
+  }
+
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    return () => undefined;
+  }
+
+  void getRedirectResult(auth).catch(() => undefined);
+
+  return onAuthStateChanged(auth, (user) => {
+    if (!user) {
+      const current = loadLocalProfile();
+      if (!current.isGuest) {
+        const guest = createGuestProfile();
+        guest.highScore = current.highScore;
+        guest.bestDistance = current.bestDistance;
+        guest.coinsBalance = current.coinsBalance;
+        guest.ownedItems = current.ownedItems;
+        guest.equipped = current.equipped;
+        saveLocalProfile(guest);
+        onProfile(guest);
+      }
+      return;
+    }
+
+    void mergeSignedInUser(user).then(onProfile);
+  });
+}
+
+export type SignInResult =
+  | { ok: true; profile?: PlayerProfile; redirected?: boolean }
+  | { ok: false; reason: 'not_configured' | 'cancelled' | 'error'; message: string };
+
+export async function signInWithGoogle(): Promise<SignInResult> {
+  if (!isFirebaseConfigured) {
+    return {
+      ok: false,
+      reason: 'not_configured',
+      message: 'סנכרון Google עדיין לא מוגדר בסביבה זו (המשחק שומר בינתיים הכל מקומית).',
+    };
+  }
+
+  const auth = getFirebaseAuth();
+  const provider = getGoogleProvider();
+  if (!auth || !provider) {
+    return {
+      ok: false,
+      reason: 'not_configured',
+      message: 'לא ניתן לאתחל את Google Sign-In כרגע.',
+    };
+  }
+
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    const profile = await mergeSignedInUser(cred.user);
+    return { ok: true, profile };
+  } catch (err: unknown) {
+    const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      try {
+        await signInWithRedirect(auth, provider);
+        return { ok: true, redirected: true };
+      } catch {
+        return { ok: false, reason: 'error', message: 'הפנייה להתחברות Google נכשלה.' };
+      }
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return { ok: false, reason: 'cancelled', message: 'ההתחברות בוטלה.' };
+    }
+    return { ok: false, reason: 'error', message: 'שגיאה בהתחברות עם Google. נסו שוב.' };
+  }
+}
+
+export async function signOutUser(current: PlayerProfile): Promise<PlayerProfile> {
+  if (isFirebaseConfigured) {
+    const auth = getFirebaseAuth();
+    if (auth) {
+      await signOut(auth).catch(() => undefined);
+    }
+  }
+  const guest = createGuestProfile();
+  guest.highScore = current.highScore;
+  guest.bestDistance = current.bestDistance;
+  guest.coinsBalance = current.coinsBalance;
+  guest.ownedItems = current.ownedItems.slice();
+  guest.equipped = { ...current.equipped };
+  saveLocalProfile(guest);
+  return guest;
+}
+
+export async function updateUsername(
+  profile: PlayerProfile,
+  rawHandle: string
+): Promise<{ ok: true; profile: PlayerProfile } | { ok: false; error: string }> {
+  const check = validateUsername(rawHandle);
+  if (!check.valid) {
+    return { ok: false, error: check.error ?? 'שם משתמש לא תקין' };
+  }
+  const nextHandle = check.normalized;
+  if (nextHandle === profile.username) {
+    return { ok: true, profile };
+  }
+
+  if (!profile.isGuest && isFirebaseConfigured) {
+    const db = getFirebaseDb();
+    if (db) {
+      try {
+        await runTransaction(db, async (tx) => {
+          const newRef = doc(db, 'usernames', nextHandle);
+          const newSnap = await tx.get(newRef);
+          if (newSnap.exists() && newSnap.data()?.uid !== profile.uid) {
+            throw new Error('TAKEN');
+          }
+          tx.set(newRef, { uid: profile.uid, updatedAt: Date.now() });
+          if (profile.username) {
+            const oldRef = doc(db, 'usernames', profile.username);
+            const oldSnap = await tx.get(oldRef);
+            if (oldSnap.exists() && oldSnap.data()?.uid === profile.uid) {
+              tx.delete(oldRef);
+            }
+          }
+          tx.set(doc(db, 'users', profile.uid), { username: nextHandle, lastUpdated: Date.now() }, { merge: true });
+        });
+      } catch (err: unknown) {
+        if (err instanceof Error && err.message === 'TAKEN') {
+          return { ok: false, error: 'שם המשתמש כבר תפוס. בחרו שם אחר!' };
+        }
+        return { ok: false, error: 'לא ניתן לעדכן כרגע מול השרת. נסו שוב.' };
+      }
+    }
+  }
+
+  const updated: PlayerProfile = {
+    ...profile,
+    username: nextHandle,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  return { ok: true, profile: updated };
+}
+
+export function recordRunToProfile(profile: PlayerProfile, stats: RunStats): PlayerProfile {
+  const updated: PlayerProfile = {
+    ...profile,
+    highScore: Math.max(profile.highScore, stats.score),
+    bestDistance: Math.max(profile.bestDistance, stats.distance),
+    coinsBalance: Math.max(0, profile.coinsBalance + Math.max(0, stats.coinsEarned)),
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export function purchaseShopItem(
+  profile: PlayerProfile,
+  itemId: string
+): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+  const item = getShopItem(itemId);
+  if (!item) return { ok: false, error: 'פריט לא נמצא' };
+  if (profile.ownedItems.includes(item.id)) {
+    return { ok: true, profile };
+  }
+  if (profile.coinsBalance < item.price) {
+    return { ok: false, error: 'אין מספיק מטבעות — רוצו לאסוף עוד!' };
+  }
+
+  const updated: PlayerProfile = {
+    ...profile,
+    coinsBalance: profile.coinsBalance - item.price,
+    ownedItems: [...profile.ownedItems, item.id],
+    equipped: {
+      ...profile.equipped,
+      [item.category]: item.id,
+    },
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { ok: true, profile: updated };
+}
+
+export function toggleEquipItem(profile: PlayerProfile, itemId: string): PlayerProfile {
+  const item = getShopItem(itemId);
+  if (!item || !profile.ownedItems.includes(item.id)) return profile;
+
+  const nextEquipped: EquippedGear = { ...profile.equipped };
+  if (nextEquipped[item.category] === item.id) {
+    delete nextEquipped[item.category];
+  } else {
+    nextEquipped[item.category] = item.id;
+  }
+
+  const updated: PlayerProfile = {
+    ...profile,
+    equipped: nextEquipped,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export function grantDebugCoins(profile: PlayerProfile, amount: number): PlayerProfile {
+  const updated: PlayerProfile = {
+    ...profile,
+    coinsBalance: Math.max(0, profile.coinsBalance + amount),
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export async function addFriendByQuery(
+  profile: PlayerProfile,
+  rawQuery: string
+): Promise<{ ok: true; profile: PlayerProfile; message: string } | { ok: false; error: string }> {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'הקלידו שם משתמש (@username) או קוד חבר' };
+  }
+
+  const upperCode = trimmed.toUpperCase();
+  const handle = normalizeUsername(trimmed);
+
+  if (handle === profile.username || upperCode === profile.friendCode) {
+    return { ok: false, error: 'אי אפשר להוסיף את עצמכם 😉' };
+  }
+
+  if (!profile.isGuest && isFirebaseConfigured) {
+    const db = getFirebaseDb();
+    if (db) {
+      try {
+        let targetUid: string | null = null;
+        if (/^LR-[A-Z0-9]{4}$/.test(upperCode)) {
+          const q = query(collection(db, 'users'), where('friendCode', '==', upperCode), limit(1));
+          const res = await getDocs(q);
+          if (!res.empty) {
+            targetUid = res.docs[0].id;
+          }
+        } else if (handle.length >= 3) {
+          const nameSnap = await getDoc(doc(db, 'usernames', handle));
+          if (nameSnap.exists()) {
+            targetUid = String(nameSnap.data()?.uid ?? '');
+          }
+        }
+
+        if (!targetUid) {
+          return { ok: false, error: 'לא נמצא שחקן עם השם או הקוד הזה' };
+        }
+        if (profile.friends.includes(targetUid)) {
+          return { ok: false, error: 'החבר כבר ברשימה שלך!' };
+        }
+
+        const updated: PlayerProfile = {
+          ...profile,
+          friends: [...profile.friends, targetUid],
+          lastUpdated: Date.now(),
+        };
+        saveLocalProfile(updated);
+        await syncProfileToFirestore(updated);
+        return { ok: true, profile: updated, message: 'החבר נוסף לטבלה!' };
+      } catch {
+        return { ok: false, error: 'שגיאה בחיפוש חבר. נסו שוב מאוחר יותר.' };
+      }
+    }
+  }
+
+  // Guest / offline mode: match sample pier rivals or save a custom local comparison card
+  const existingCustom = loadLocalCustomFriends();
+  const rivalMatch = SAMPLE_PIER_RIVALS.find((r) => r.username === handle);
+  const displayHandle = handle || trimmed.toLowerCase().replace(/\s+/g, '_').slice(0, 14);
+  if (existingCustom.some((f) => f.username === displayHandle) || rivalMatch) {
+    return { ok: false, error: 'השחקן הזה כבר מופיע בטבלת ההשוואה שלך!' };
+  }
+
+  const pseudoScore = 180 + ((displayHandle.charCodeAt(0) * 37) % 620);
+  const entry: FriendLeaderboardEntry = {
+    uid: `local_${displayHandle}`,
+    username: displayHandle,
+    displayName: trimmed.replace(/^@/, ''),
+    photoURL: null,
+    highScore: pseudoScore,
+    bestDistance: Math.round(pseudoScore * 0.48),
+    equipped: { hat: 'hat_bucket', trail: 'trail_ocean' },
+    isCurrentUser: false,
+    isSampleRival: true,
+  };
+  saveLocalCustomFriends([...existingCustom, entry]);
+  const updated: PlayerProfile = {
+    ...profile,
+    friends: Array.from(new Set([...profile.friends, entry.uid])),
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  return {
+    ok: true,
+    profile: updated,
+    message: 'נוסף להשוואה מקומית! התחברו עם Google לסנכרון חברים אמיתיים בענן.',
+  };
+}
+
+export async function removeFriend(profile: PlayerProfile, friendUid: string): Promise<PlayerProfile> {
+  const custom = loadLocalCustomFriends().filter((f) => f.uid !== friendUid);
+  saveLocalCustomFriends(custom);
+  const updated: PlayerProfile = {
+    ...profile,
+    friends: profile.friends.filter((id) => id !== friendUid),
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  await syncProfileToFirestore(updated);
+  return updated;
+}
+
+export async function fetchLeaderboard(profile: PlayerProfile): Promise<FriendLeaderboardEntry[]> {
+  const selfEntry: FriendLeaderboardEntry = {
+    uid: profile.uid,
+    username: profile.username,
+    displayName: profile.displayName,
+    photoURL: profile.photoURL,
+    highScore: profile.highScore,
+    bestDistance: profile.bestDistance,
+    equipped: profile.equipped,
+    isCurrentUser: true,
+  };
+
+  const entries: FriendLeaderboardEntry[] = [selfEntry];
+
+  if (!profile.isGuest && isFirebaseConfigured) {
+    const db = getFirebaseDb();
+    if (db) {
+      for (const friendUid of profile.friends.slice(0, 25)) {
+        try {
+          const snap = await getDoc(doc(db, 'users', friendUid));
+          if (snap.exists()) {
+            const data = snap.data() as Partial<PlayerProfile>;
+            entries.push({
+              uid: friendUid,
+              username: typeof data.username === 'string' ? data.username : 'player',
+              displayName: typeof data.displayName === 'string' ? data.displayName : 'שחקן',
+              photoURL: typeof data.photoURL === 'string' ? data.photoURL : null,
+              highScore: Number(data.highScore || 0),
+              bestDistance: Number(data.bestDistance || 0),
+              equipped: sanitizeEquipped(data.equipped),
+              isCurrentUser: false,
+            });
+          }
+        } catch {
+          // skip unreachable friend record
+        }
+      }
+    }
+  }
+
+  // Always include friendly local pier rivals when few friends exist (so leaderboard feels alive)
+  const localCustom = loadLocalCustomFriends();
+  for (const c of localCustom) {
+    if (!entries.some((e) => e.uid === c.uid)) {
+      entries.push(c);
+    }
+  }
+
+  if (entries.length < 4) {
+    for (const r of SAMPLE_PIER_RIVALS) {
+      if (!entries.some((e) => e.uid === r.uid)) {
+        entries.push(r);
+      }
+    }
+  }
+
+  entries.sort((a, b) => b.highScore - a.highScore || b.bestDistance - a.bestDistance);
+  return entries;
+}

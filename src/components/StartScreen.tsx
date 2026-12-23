@@ -1,22 +1,30 @@
 import { useState } from 'react';
-import { COLLECTIBLE_META, COLLECTIBLE_ORDER, CollectibleKind } from '../game/types';
+import { COLLECTIBLE_META, COLLECTIBLE_ORDER, CollectibleKind, PlayerProfile } from '../game/types';
 import { PlayIcon, SoundOffIcon, SoundOnIcon } from './Icons';
 
 interface StartScreenProps {
   splashUrl: string;
+  coinDataUrl: string;
   itemDataUrls: Record<CollectibleKind, string>;
-  highScore: number;
+  profile: PlayerProfile;
   muted: boolean;
   onStart: () => void;
+  onOpenShop: () => void;
+  onOpenFriends: () => void;
+  onOpenProfile: () => void;
   onToggleMute: () => void;
 }
 
 export function StartScreen({
   splashUrl,
+  coinDataUrl,
   itemDataUrls,
-  highScore,
+  profile,
   muted,
   onStart,
+  onOpenShop,
+  onOpenFriends,
+  onOpenProfile,
   onToggleMute,
 }: StartScreenProps) {
   const [imgError, setImgError] = useState(false);
@@ -24,54 +32,109 @@ export function StartScreen({
   return (
     <section className="start-screen" aria-label="מסך פתיחה">
       <div className="start-topbar">
-        <div className="highscore-pill" id="start-highscore">
-          <span aria-hidden="true">🏆</span>
-          <span>שיא: {highScore.toLocaleString('he-IL')}</span>
-        </div>
-
         <button
           type="button"
-          id="start-mute-btn"
-          className="icon-btn"
-          onClick={onToggleMute}
-          aria-label={muted ? 'הפעל צליל' : 'השתק צליל'}
-          title={muted ? 'הפעל צליל' : 'השתק צליל'}
+          id="open-profile-btn"
+          className="profile-chip"
+          onClick={onOpenProfile}
+          aria-label="פרופיל והתחברות Google"
         >
-          {muted ? <SoundOffIcon /> : <SoundOnIcon />}
+          <span className="profile-chip-avatar">
+            {profile.photoURL ? (
+              <img src={profile.photoURL} alt="" />
+            ) : (
+              (profile.username[0] ?? 'ל').toUpperCase()
+            )}
+          </span>
+          <span className="profile-chip-label">
+            {profile.isGuest ? `אורח · @${profile.username}` : `@${profile.username}`}
+          </span>
         </button>
+
+        <div className="start-topbar-end">
+          <button
+            type="button"
+            id="start-wallet-btn"
+            className="glass-pill wallet-pill"
+            onClick={onOpenShop}
+            aria-label={`יתרת מטבעות: ${profile.coinsBalance}`}
+          >
+            <img src={coinDataUrl} alt="" draggable={false} />
+            <span>{profile.coinsBalance.toLocaleString('he-IL')}</span>
+          </button>
+
+          <button
+            type="button"
+            id="start-mute-btn"
+            className="icon-btn"
+            onClick={onToggleMute}
+            aria-label={muted ? 'הפעל צליל' : 'השתק צליל'}
+            title={muted ? 'הפעל צליל' : 'השתק צליל'}
+          >
+            {muted ? <SoundOffIcon /> : <SoundOnIcon />}
+          </button>
+        </div>
       </div>
 
       <div className="start-main">
-        <div className="splash-frame">
-          {!imgError ? (
-            <img
-              src={splashUrl}
-              alt="לירוי בסירת דייג עם חומוס, בננות, שעועית ודג חציל"
-              className="splash-img"
-              onError={() => setImgError(true)}
-            />
-          ) : (
-            <div className="splash-fallback">
-              <span style={{ fontSize: '2.6rem' }} aria-hidden="true">🎣</span>
-              <span>לירוי ראן!</span>
-            </div>
-          )}
+        <div className="splash-wrap">
+          <div className="splash-frame">
+            {!imgError ? (
+              <img
+                src={splashUrl}
+                alt="לירוי בסירת דייג עם חומוס, בננות, שעועית ודג חציל"
+                className="splash-img"
+                onError={() => setImgError(true)}
+              />
+            ) : (
+              <div className="splash-fallback">
+                <span style={{ fontSize: '2.4rem' }} aria-hidden="true">🎣</span>
+                <span>לירוי ראן!</span>
+              </div>
+            )}
+          </div>
+          <div className="highscore-float-chip" id="start-highscore">
+            🏆 שיא: {profile.highScore.toLocaleString('he-IL')}
+          </div>
         </div>
 
         <div className="game-title-wrap">
           <h1 className="game-title">לירוי ראן: מרוץ החומוס והדגים</h1>
-          <p className="game-subtitle">קופצים, מחליקים, מנגבים מכשולים ותופסים דגים באוויר!</p>
+          <p className="game-subtitle">קופצים, מחליקים, מנגבים מכשולים ואוספים מטבעות!</p>
         </div>
 
-        <button
-          type="button"
-          id="start-run-btn"
-          className="btn-primary start-cta"
-          onClick={onStart}
-        >
-          <PlayIcon />
-          <span>התחל לרוץ!</span>
-        </button>
+        <div className="start-cta-group">
+          <button
+            type="button"
+            id="start-run-btn"
+            className="btn-primary start-cta"
+            onClick={onStart}
+          >
+            <PlayIcon />
+            <span>התחל לרוץ!</span>
+          </button>
+
+          <div className="start-dock">
+            <button
+              type="button"
+              id="open-shop-btn"
+              className="btn-dock accent-gold"
+              onClick={onOpenShop}
+            >
+              <span aria-hidden="true">🛍️</span>
+              <span>החנות של לירוי</span>
+            </button>
+            <button
+              type="button"
+              id="open-friends-btn"
+              className="btn-dock accent-sky"
+              onClick={onOpenFriends}
+            >
+              <span aria-hidden="true">🏆</span>
+              <span>חברים ושיאים</span>
+            </button>
+          </div>
+        </div>
 
         <div className="legend-card" aria-label="מקרא פריטים">
           <div className="legend-grid">

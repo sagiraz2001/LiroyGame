@@ -1,15 +1,41 @@
 import { COLLECTIBLE_ORDER, CollectibleKind, SliceBound, AssetsSummary } from './types';
 
+export interface LeroySpriteSheet {
+  image: HTMLCanvasElement;
+  frameCount: number;
+  frameWidth: number;
+  frameHeight: number;
+}
+
+export interface LeroyRig {
+  head: HTMLCanvasElement;
+  torso: HTMLCanvasElement;
+  legs: HTMLCanvasElement;
+  full: HTMLCanvasElement;
+  width: number;
+  height: number;
+  hasLayers: boolean;
+  spriteSheet?: LeroySpriteSheet;
+}
+
 export interface GameAssets {
   loaded: boolean;
   splashUrl: string;
   splashLoaded: boolean;
   leroy: HTMLCanvasElement;
+  leroyRig: LeroyRig;
   leroyFromFile: boolean;
   items: Record<CollectibleKind, HTMLCanvasElement>;
   itemDataUrls: Record<CollectibleKind, string>;
+  coinSprite: HTMLCanvasElement;
+  coinDataUrl: string;
   itemsFromFile: boolean;
   sliceBounds: SliceBound[];
+}
+
+export interface LoadAssetsOptions {
+  spriteSheetUrl?: string;
+  spriteSheetFrames?: number;
 }
 
 function createCanvas(w: number, h: number): HTMLCanvasElement {
@@ -36,11 +62,6 @@ function isNearWhite(r: number, g: number, b: number, a: number): boolean {
   return r >= 228 && g >= 228 && b >= 228 && max - min <= 26;
 }
 
-/**
- * Checks whether corners are already transparent. If opaque near-white background
- * is detected (e.g. saved as JPG/opaque PNG), runs a BFS flood-fill from all
- * border pixels matching near-white, followed by a 1px edge fringe cleanup.
- */
 function ensureTransparency(canvas: HTMLCanvasElement): void {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
@@ -71,7 +92,6 @@ function ensureTransparency(canvas: HTMLCanvasElement): void {
     }
   }
 
-  // Already has proper alpha transparency — leave interior whites untouched!
   if (transparentSamples >= 2 || whiteSamples === 0) {
     return;
   }
@@ -112,7 +132,6 @@ function ensureTransparency(canvas: HTMLCanvasElement): void {
     tryPush(x, y + 1);
   }
 
-  // 1px soft fringe feather on border pixels touching cleared background
   for (let y = 1; y < height - 1; y++) {
     for (let x = 1; x < width - 1; x++) {
       const pos = y * width + x;
@@ -172,6 +191,165 @@ function cropTight(source: HTMLCanvasElement, pad = 4, alphaThreshold = 12): HTM
   return out;
 }
 
+/**
+ * Splits a tightly cropped Leroy full-body sprite into 3 overlapping anatomical layers
+ * (head, torso+arms+fishing-rod, legs) so procedural rigging can bob, counter-rotate,
+ * and flex joints without looking like a rigid pasted sticker.
+ */
+function buildLeroyRig(full: HTMLCanvasElement, isFallback = false): LeroyRig {
+  const w = full.width;
+  const h = full.height;
+  if (isFallback || w < 64 || h < 64) {
+    return { head: full, torso: full, legs: full, full, width: w, height: h, hasLayers: false };
+  }
+
+  const headCanvas = createCanvas(w, h);
+  const torsoCanvas = createCanvas(w, h);
+  const legsCanvas = createCanvas(w, h);
+
+  const hCtx = headCanvas.getContext('2d');
+  const tCtx = torsoCanvas.getContext('2d');
+  const lCtx = legsCanvas.getContext('2d');
+  const srcCtx = full.getContext('2d', { willReadFrequently: true });
+  if (!hCtx || !tCtx || !lCtx || !srcCtx) {
+    return { head: full, torso: full, legs: full, full, width: w, height: h, hasLayers: false };
+  }
+
+  const src = srcCtx.getImageData(0, 0, w, h);
+  const headData = hCtx.createImageData(w, h);
+  const torsoData = tCtx.createImageData(w, h);
+  const legsData = lCtx.createImageData(w, h);
+
+  const d = src.data;
+  const hd = headData.data;
+  const td = torsoData.data;
+  const ld = legsData.data;
+
+  const smooth = (a: number, b: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+
+  for (let y = 0; y < h; y++) {
+    const v = y / h;
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      const alpha = d[idx + 3];
+      if (alpha === 0) continue;
+
+      const u = x / w;
+
+      // Head region: measured on leroy.png (head sits u ~ [0.46..0.725], v ~ [0.0..0.285])
+      const inHeadX = smooth(0.45, 0.48, u) * (1 - smooth(0.715, 0.745, u));
+      const inHeadY = 1 - smooth(0.255, 0.295, v);
+      const headWeight = inHeadX * inHeadY;
+
+      // Legs region: shorts & sneakers from v >= 0.525
+      const legsWeight = smooth(0.515, 0.555, v);
+
+      // Torso + Arms + Full Fishing Rod region: everything else with generous overlap at neck & hips
+      const torsoWeight = Math.max(
+        (1 - headWeight * 0.92) * (1 - smooth(0.565, 0.605, v)),
+        u >= 0.72 && v < 0.58 ? 1 : 0
+      );
+
+      if (headWeight > 0.01) {
+        hd[idx] = d[idx];
+        hd[idx + 1] = d[idx + 1];
+        hd[idx + 2] = d[idx + 2];
+        hd[idx + 3] = Math.round(alpha * Math.min(1, headWeight));
+      }
+      if (torsoWeight > 0.01) {
+        td[idx] = d[idx];
+        td[idx + 1] = d[idx + 1];
+        td[idx + 2] = d[idx + 2];
+        td[idx + 3] = Math.round(alpha * Math.min(1, torsoWeight));
+      }
+      if (legsWeight > 0.01) {
+        ld[idx] = d[idx];
+        ld[idx + 1] = d[idx + 1];
+        ld[idx + 2] = d[idx + 2];
+        ld[idx + 3] = Math.round(alpha * Math.min(1, legsWeight));
+      }
+    }
+  }
+
+  hCtx.putImageData(headData, 0, 0);
+  tCtx.putImageData(torsoData, 0, 0);
+  lCtx.putImageData(legsData, 0, 0);
+
+  return {
+    head: headCanvas,
+    torso: torsoCanvas,
+    legs: legsCanvas,
+    full,
+    width: w,
+    height: h,
+    hasLayers: true,
+  };
+}
+
+function createCoinSprite(): HTMLCanvasElement {
+  const size = 128;
+  const c = createCanvas(size, size);
+  const ctx = c.getContext('2d');
+  if (!ctx) return c;
+
+  ctx.save();
+  ctx.translate(size / 2, size / 2);
+
+  // Outer rim
+  const outer = ctx.createRadialGradient(-10, -14, 10, 0, 0, 52);
+  outer.addColorStop(0, '#fef9c3');
+  outer.addColorStop(0.55, '#facc15');
+  outer.addColorStop(1, '#d97706');
+  ctx.fillStyle = outer;
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(0, 0, 50, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Inner embossed ring
+  const inner = ctx.createLinearGradient(-32, -32, 32, 32);
+  inner.addColorStop(0, '#fde047');
+  inner.addColorStop(1, '#ca8a04');
+  ctx.fillStyle = inner;
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(0, 0, 36, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Glossy fish/star emblem inside coin
+  ctx.fillStyle = '#fffbeb';
+  ctx.strokeStyle = '#92400e';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? 20 : 9.5;
+    const angle = (i * Math.PI) / 5 - Math.PI / 2;
+    const px = Math.cos(angle) * r;
+    const py = Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Specular streak
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
+  ctx.beginPath();
+  ctx.ellipse(-18, -22, 13, 6, -0.65, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+  return c;
+}
+
 interface Segment {
   start: number;
   end: number;
@@ -195,7 +373,6 @@ function sliceItemsSheet(img: HTMLImageElement): {
   const data = ctx.getImageData(0, 0, w, h).data;
   const alphaThreshold = 15;
 
-  // X-projection: detect columns with non-transparent pixels
   const activeCol = new Uint8Array(w);
   for (let x = 0; x < w; x++) {
     for (let y = 0; y < h; y++) {
@@ -222,7 +399,6 @@ function sliceItemsSheet(img: HTMLImageElement): {
     segments.push({ start: segStart, end: w - 1 });
   }
 
-  // Merge tiny internal gaps (e.g. stray splash droplet next to fish)
   const mergeGap = Math.max(4, Math.floor(w * 0.008));
   const merged: Segment[] = [];
   for (const seg of segments) {
@@ -234,10 +410,8 @@ function sliceItemsSheet(img: HTMLImageElement): {
     }
   }
 
-  // Discard tiny noise speckles (< 8px wide)
   segments = merged.filter((s) => s.end - s.start + 1 >= 8);
 
-  // If more than 5 segments, iteratively merge closest adjacent pair until 5 remain
   while (segments.length > 5) {
     let bestIdx = 0;
     let bestGap = Infinity;
@@ -252,7 +426,6 @@ function sliceItemsSheet(img: HTMLImageElement): {
     segments.splice(bestIdx + 1, 1);
   }
 
-  // Fallback to equal 5 horizontal strips if detection did not yield 5 items
   if (segments.length !== 5) {
     const stripW = w / 5;
     segments = [0, 1, 2, 3, 4].map((i) => ({
@@ -319,20 +492,17 @@ function createFallbackLeroy(): HTMLCanvasElement {
   ctx.lineCap = 'round';
   ctx.strokeStyle = '#0f2942';
 
-  // Fishing rod
   ctx.beginPath();
   ctx.moveTo(45, 130);
   ctx.lineTo(195, 42);
   ctx.stroke();
 
-  // Legs
   ctx.fillStyle = '#3b82f6';
   ctx.fillRect(72, 165, 28, 42);
   ctx.strokeRect(72, 165, 28, 42);
   ctx.fillRect(114, 165, 28, 42);
   ctx.strokeRect(114, 165, 28, 42);
 
-  // Shoes
   ctx.fillStyle = '#f97316';
   ctx.beginPath();
   ctx.ellipse(78, 224, 24, 13, -0.2, 0, Math.PI * 2);
@@ -343,7 +513,6 @@ function createFallbackLeroy(): HTMLCanvasElement {
   ctx.fill();
   ctx.stroke();
 
-  // Torso (black shirt + khaki vest)
   ctx.fillStyle = '#1e293b';
   ctx.beginPath();
   ctx.roundRect(66, 98, 82, 74, 18);
@@ -360,14 +529,12 @@ function createFallbackLeroy(): HTMLCanvasElement {
   ctx.fill();
   ctx.stroke();
 
-  // Head
   ctx.fillStyle = '#f5c7a3';
   ctx.beginPath();
   ctx.arc(108, 66, 36, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Hair
   ctx.fillStyle = '#5c3a21';
   ctx.beginPath();
   ctx.arc(108, 56, 36, Math.PI, Math.PI * 2);
@@ -375,7 +542,6 @@ function createFallbackLeroy(): HTMLCanvasElement {
   ctx.fill();
   ctx.stroke();
 
-  // Eyes & smile
   ctx.fillStyle = '#0f2942';
   ctx.beginPath();
   ctx.arc(96, 66, 4, 0, Math.PI * 2);
@@ -509,27 +675,38 @@ export function createPlaceholderAssets(): GameAssets {
   for (const kind of COLLECTIBLE_ORDER) {
     itemDataUrls[kind] = fallback.items[kind].toDataURL('image/png');
   }
+  const coinSprite = createCoinSprite();
+  const leroy = createFallbackLeroy();
   return {
     loaded: false,
     splashUrl: '/assets/splash.png',
     splashLoaded: false,
-    leroy: createFallbackLeroy(),
+    leroy,
+    leroyRig: buildLeroyRig(leroy, true),
     leroyFromFile: false,
     items: fallback.items,
     itemDataUrls,
+    coinSprite,
+    coinDataUrl: coinSprite.toDataURL('image/png'),
     itemsFromFile: false,
     sliceBounds: fallback.bounds,
   };
 }
 
-export async function loadGameAssets(): Promise<GameAssets> {
+export async function loadGameAssets(options?: LoadAssetsOptions): Promise<GameAssets> {
   const assets = createPlaceholderAssets();
 
-  const [splashRes, leroyRes, sheetRes] = await Promise.allSettled([
+  const tasks: Array<Promise<HTMLImageElement>> = [
     loadImage('/assets/splash.png'),
     loadImage('/assets/leroy.png'),
     loadImage('/assets/items-sheet.png'),
-  ]);
+  ];
+  if (options?.spriteSheetUrl) {
+    tasks.push(loadImage(options.spriteSheetUrl));
+  }
+
+  const results = await Promise.allSettled(tasks);
+  const [splashRes, leroyRes, sheetRes, optSheetRes] = results;
 
   if (splashRes.status === 'fulfilled') {
     assets.splashLoaded = true;
@@ -542,8 +719,27 @@ export async function loadGameAssets(): Promise<GameAssets> {
     if (ctx) {
       ctx.drawImage(img, 0, 0);
       ensureTransparency(rawCanvas);
-      assets.leroy = cropTight(rawCanvas, 6, 12);
+      const cropped = cropTight(rawCanvas, 6, 12);
+      assets.leroy = cropped;
+      assets.leroyRig = buildLeroyRig(cropped, false);
       assets.leroyFromFile = true;
+    }
+  }
+
+  if (optSheetRes && optSheetRes.status === 'fulfilled' && options?.spriteSheetFrames) {
+    const sImg = optSheetRes.value;
+    const sCanvas = createCanvas(sImg.naturalWidth || sImg.width, sImg.naturalHeight || sImg.height);
+    const sCtx = sCanvas.getContext('2d');
+    if (sCtx) {
+      sCtx.drawImage(sImg, 0, 0);
+      ensureTransparency(sCanvas);
+      const frameCount = Math.max(1, options.spriteSheetFrames);
+      assets.leroyRig.spriteSheet = {
+        image: sCanvas,
+        frameCount,
+        frameWidth: sCanvas.width / frameCount,
+        frameHeight: sCanvas.height,
+      };
     }
   }
 
@@ -568,6 +764,7 @@ export function getAssetsSummary(assets: GameAssets): AssetsSummary {
     leroyFromFile: assets.leroyFromFile,
     itemsFromFile: assets.itemsFromFile,
     leroySize: { w: assets.leroy.width, h: assets.leroy.height },
+    hasRigLayers: assets.leroyRig.hasLayers,
     sliceBounds: assets.sliceBounds,
   };
 }

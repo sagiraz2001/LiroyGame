@@ -290,4 +290,28 @@ export class SoundEngine {
       this.tone(ctx, 'sine', freq * 0.5, freq * 0.5, t + i * 0.11, 0.22, 0.07);
     });
   }
+
+  public playCoin(): void {
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.tone(ctx, 'sine', 987.77, 1020, t, 0.06, 0.11);
+    this.tone(ctx, 'sine', 1318.5, 1360, t + 0.045, 0.11, 0.12);
+  }
+
+  public playBuy(): void {
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.tone(ctx, 'triangle', 587.33, 600, t, 0.08, 0.12);
+    this.tone(ctx, 'triangle', 880, 900, t + 0.06, 0.1, 0.12);
+    this.tone(ctx, 'sine', 1174.66, 1240, t + 0.12, 0.2, 0.12);
+  }
+
+  public playEquip(): void {
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.tone(ctx, 'sine', 420, 680, t, 0.075, 0.12);
+  }
 }

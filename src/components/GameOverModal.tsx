@@ -1,9 +1,14 @@
 import { COLLECTIBLE_META, COLLECTIBLE_ORDER, CollectibleKind, RunStats } from '../game/types';
+import { GoogleGIcon } from './Icons';
 
 interface GameOverModalProps {
   stats: RunStats;
   itemDataUrls: Record<CollectibleKind, string>;
+  isGuest: boolean;
   onReplay: () => void;
+  onOpenShop: () => void;
+  onOpenFriends: () => void;
+  onGoogleSignIn: () => Promise<void>;
   onHome: () => void;
 }
 
@@ -17,7 +22,16 @@ const CONFETTI_PIECES = Array.from({ length: 28 }, (_, i) => ({
   duration: `${2.2 + (i % 5) * 0.42}s`,
 }));
 
-export function GameOverModal({ stats, itemDataUrls, onReplay, onHome }: GameOverModalProps) {
+export function GameOverModal({
+  stats,
+  itemDataUrls,
+  isGuest,
+  onReplay,
+  onOpenShop,
+  onOpenFriends,
+  onGoogleSignIn,
+  onHome,
+}: GameOverModalProps) {
   const headline = stats.isNewHighScore
     ? 'וואו! אגדה על המזח!'
     : stats.distance >= 250
@@ -43,7 +57,7 @@ export function GameOverModal({ stats, itemDataUrls, onReplay, onHome }: GameOve
         </div>
       )}
 
-      <div className="modal-card" id="gameover-modal">
+      <div className="modal-card wide" id="gameover-modal">
         {stats.isNewHighScore && (
           <div className="new-record-badge" id="new-record-badge">
             <span>🎉</span>
@@ -55,7 +69,7 @@ export function GameOverModal({ stats, itemDataUrls, onReplay, onHome }: GameOve
         <p className="modal-subtitle">
           {stats.obstaclesSmashed > 0
             ? `ניגבת ורמסת ${stats.obstaclesSmashed} מכשולים בדרך!`
-            : 'בפעם הבאה נאסוף עוד דגים באוויר!'}
+            : 'בפעם הבאה נקפוץ גבוה יותר ונתפוס עוד דגים!'}
         </p>
 
         <div className="stats-row">
@@ -68,13 +82,19 @@ export function GameOverModal({ stats, itemDataUrls, onReplay, onHome }: GameOve
           <div className="stat-box">
             <span className="stat-label">מרחק</span>
             <span className="stat-value" id="final-distance">
-              {stats.distance} מ׳
+              {stats.distance}m
             </span>
           </div>
           <div className="stat-box">
             <span className="stat-label">שיא</span>
             <span className="stat-value" id="final-highscore">
               {stats.highScore.toLocaleString('he-IL')}
+            </span>
+          </div>
+          <div className="stat-box coins">
+            <span className="stat-label">מטבעות</span>
+            <span className="stat-value" id="final-coins">
+              +{stats.coinsEarned}
             </span>
           </div>
         </div>
@@ -96,6 +116,31 @@ export function GameOverModal({ stats, itemDataUrls, onReplay, onHome }: GameOve
           <button type="button" id="play-again-btn" className="btn-primary" onClick={onReplay}>
             <span>רוץ שוב!</span>
           </button>
+
+          <div className="start-dock">
+            <button type="button" id="gameover-shop-btn" className="btn-dock accent-gold" onClick={onOpenShop}>
+              <span>🛍️</span>
+              <span>חנות</span>
+            </button>
+            <button type="button" id="gameover-friends-btn" className="btn-dock accent-sky" onClick={onOpenFriends}>
+              <span>🏆</span>
+              <span>חברים</span>
+            </button>
+          </div>
+
+          {isGuest && (
+            <button
+              type="button"
+              id="gameover-google-btn"
+              className="btn-google"
+              style={{ width: '100%' }}
+              onClick={() => void onGoogleSignIn()}
+            >
+              <GoogleGIcon />
+              <span>שמור שיא בענן עם Google</span>
+            </button>
+          )}
+
           <button type="button" id="gameover-home-btn" className="btn-secondary" onClick={onHome}>
             מסך ראשי
           </button>

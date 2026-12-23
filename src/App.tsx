@@ -2,17 +2,36 @@ import { useEffect, useRef, useState } from 'react';
 import { createPlaceholderAssets, GameAssets, loadGameAssets } from './game/assets';
 import { SoundEngine } from './game/audio';
 import { GameEngine } from './game/engine';
-import { HudSnapshot, InputAction } from './game/types';
+import { HudSnapshot, InputAction, PlayerProfile, RunStats } from './game/types';
+import {
+  grantDebugCoins,
+  loadLocalProfile,
+  purchaseShopItem,
+  recordRunToProfile,
+  signInWithGoogle,
+  signOutUser,
+  subscribeAuthState,
+  toggleEquipItem,
+} from './services/profileService';
+import { FriendsModal } from './components/FriendsModal';
 import { GameOverModal } from './components/GameOverModal';
 import { HUD } from './components/HUD';
 import { PauseOverlay } from './components/PauseOverlay';
+import { ProfileModal } from './components/ProfileModal';
+import { ShopModal } from './components/ShopModal';
 import { StartScreen } from './components/StartScreen';
+
+type ActiveModal = 'none' | 'shop' | 'friends' | 'profile';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'start',
   score: 0,
   distance: 0,
   highScore: 0,
+  coinsEarned: 0,
+  totalCoins: 0,
+  speedMetersPerSec: 18,
+  difficultyPhase: 1,
   comboCount: 0,
   multiplier: 1,
   hasShield: false,
@@ -24,21 +43,58 @@ const INITIAL_HUD: HudSnapshot = {
     score: 0,
     distance: 0,
     highScore: 0,
+    bestDistance: 0,
     isNewHighScore: false,
+    coinsEarned: 0,
+    totalCoins: 0,
     maxCombo: 0,
     obstaclesSmashed: 0,
     counts: { hummus: 0, banana: 0, eggplant: 0, beans: 0, fish: 0 },
   },
 };
 
-const SWIPE_THRESHOLD = 22;
+const SWIPE_THRESHOLD = 20;
 
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const soundRef = useRef<SoundEngine | null>(null);
+
   const [assets, setAssets] = useState<GameAssets>(() => createPlaceholderAssets());
+  const [profile, setProfile] = useState<PlayerProfile>(() => loadLocalProfile());
+  const profileRef = useRef<PlayerProfile>(profile);
+  profileRef.current = profile;
+
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [activeModal, setActiveModal] = useState<ActiveModal>('none');
+  const activeModalRef = useRef<ActiveModal>('none');
+  activeModalRef.current = activeModal;
+
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  // Subscribe to Firebase Auth & localStorage profile
+  useEffect(() => {
+    const unsubscribe = subscribeAuthState((nextProfile) => {
+      setProfile(nextProfile);
+      engineRef.current?.syncProfile({
+        highScore: nextProfile.highScore,
+        bestDistance: nextProfile.bestDistance,
+        coinsBalance: nextProfile.coinsBalance,
+        equipped: nextProfile.equipped,
+      });
+    });
+    return unsubscribe;
+  }, []);
+
+  // Keep engine synced whenever profile changes (shop purchase/equip, username, coins)
+  useEffect(() => {
+    engineRef.current?.syncProfile({
+      highScore: profile.highScore,
+      bestDistance: profile.bestDistance,
+      coinsBalance: profile.coinsBalance,
+      equipped: profile.equipped,
+    });
+  }, [profile]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -47,8 +103,22 @@ export function App() {
     const sound = new SoundEngine();
     soundRef.current = sound;
 
-    const engine = new GameEngine(canvas, assets, sound, (snapshot) => {
-      setHud(snapshot);
+    const engine = new GameEngine(canvas, assets, sound, {
+      onHudUpdate: (snapshot) => setHud(snapshot),
+      onRunComplete: (stats: RunStats) => {
+        const updated = recordRunToProfile(profileRef.current, stats);
+        setProfile(updated);
+      },
+      onDebugAddCoins: (amount: number) => {
+        const updated = grantDebugCoins(profileRef.current, amount);
+        setProfile(updated);
+      },
+    });
+    engine.syncProfile({
+      highScore: profileRef.current.highScore,
+      bestDistance: profileRef.current.bestDistance,
+      coinsBalance: profileRef.current.coinsBalance,
+      equipped: profileRef.current.equipped,
     });
     engineRef.current = engine;
     engine.startLoop();
@@ -71,9 +141,21 @@ export function App() {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
-    // Keyboard controls: Arrows, WASD, Spacebar, Pause (P/Esc), Mute (M)
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+      if (inInput) return;
+
       const key = e.key.toLowerCase();
+      if (
+        activeModalRef.current !== 'none' &&
+        e.key === 'Escape'
+      ) {
+        setActiveModal('none');
+        return;
+      }
+      if (activeModalRef.current !== 'none') return;
+
       if (
         e.key === 'ArrowLeft' ||
         e.key === 'ArrowRight' ||
@@ -106,7 +188,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown, { passive: false });
 
-    // Responsive Touch Swipe Controls (iOS Safari + Android Chrome) with passive:false
+    // Responsive Touch Swipe Controls (iOS Safari + Android Chrome)
     let startX = 0;
     let startY = 0;
     let startTime = 0;
@@ -119,7 +201,7 @@ export function App() {
       const dy = curY - startY;
       const absX = Math.abs(dx);
       const absY = Math.abs(dy);
-      const threshold = isEnd ? 18 : SWIPE_THRESHOLD;
+      const threshold = isEnd ? 16 : SWIPE_THRESHOLD;
 
       if (absX < threshold && absY < threshold) return;
 
@@ -132,7 +214,7 @@ export function App() {
     };
 
     const onTouchStart = (e: TouchEvent) => {
-      // Allow UI buttons/modals to receive clean clicks
+      if (activeModalRef.current !== 'none') return;
       const target = e.target as HTMLElement | null;
       if (target && target.closest('button')) return;
 
@@ -183,7 +265,6 @@ export function App() {
       gestureHandled = false;
     };
 
-    // Prevent pinch zoom on older iOS Safari versions
     const onGestureStart = (e: Event) => e.preventDefault();
 
     canvas.addEventListener('touchstart', onTouchStart, { passive: false });
@@ -210,6 +291,7 @@ export function App() {
   }, []);
 
   const handleStart = () => {
+    setActiveModal('none');
     soundRef.current?.unlock();
     engineRef.current?.startGame();
   };
@@ -224,20 +306,72 @@ export function App() {
   };
 
   const handleHome = () => {
+    setActiveModal('none');
     engineRef.current?.goToStart();
+  };
+
+  const handleGoogleSignIn = async () => {
+    soundRef.current?.unlock();
+    setAuthNotice(null);
+    const res = await signInWithGoogle();
+    if (res.ok) {
+      if (res.profile) {
+        setProfile(res.profile);
+        setAuthNotice('התחברת בהצלחה! הנתונים מסונכרנים בענן ☁️');
+      }
+    } else {
+      setAuthNotice(res.message);
+      setActiveModal('profile');
+    }
+  };
+
+  const handleSignOut = async () => {
+    const next = await signOutUser(profileRef.current);
+    setProfile(next);
+    setAuthNotice('התנתקת מחשבון Google — המשחק ממשיך במצב אורח.');
+  };
+
+  const handleBuyItem = (itemId: string): { ok: true } | { ok: false; error: string } => {
+    const res = purchaseShopItem(profileRef.current, itemId);
+    if (res.ok) {
+      soundRef.current?.unlock();
+      soundRef.current?.playBuy();
+      setProfile(res.profile);
+      return { ok: true };
+    }
+    return res;
+  };
+
+  const handleToggleEquip = (itemId: string) => {
+    soundRef.current?.unlock();
+    soundRef.current?.playEquip();
+    const updated = toggleEquipItem(profileRef.current, itemId);
+    setProfile(updated);
   };
 
   return (
     <main className="app-shell">
-      <canvas ref={canvasRef} className="game-canvas" id="game-canvas" aria-label="לוח המשחק לירוי ראן" />
+      <canvas
+        ref={canvasRef}
+        className="game-canvas"
+        id="game-canvas"
+        aria-label="לוח המשחק לירוי ראן"
+      />
 
-      {hud.phase === 'start' && (
+      {hud.phase === 'start' && activeModal === 'none' && (
         <StartScreen
           splashUrl={assets.splashUrl}
+          coinDataUrl={assets.coinDataUrl}
           itemDataUrls={assets.itemDataUrls}
-          highScore={hud.highScore}
+          profile={profile}
           muted={hud.muted}
           onStart={handleStart}
+          onOpenShop={() => setActiveModal('shop')}
+          onOpenFriends={() => setActiveModal('friends')}
+          onOpenProfile={() => {
+            setAuthNotice(null);
+            setActiveModal('profile');
+          }}
           onToggleMute={handleToggleMute}
         />
       )}
@@ -247,25 +381,56 @@ export function App() {
           hud={hud}
           hummusIconUrl={assets.itemDataUrls.hummus}
           beansIconUrl={assets.itemDataUrls.beans}
+          coinDataUrl={assets.coinDataUrl}
           onPause={handlePause}
           onToggleMute={handleToggleMute}
         />
       )}
 
-      {hud.phase === 'paused' && (
-        <PauseOverlay
-          onResume={handlePause}
-          onRestart={handleStart}
+      {hud.phase === 'paused' && activeModal === 'none' && (
+        <PauseOverlay onResume={handlePause} onRestart={handleStart} onHome={handleHome} />
+      )}
+
+      {hud.phase === 'gameover' && activeModal === 'none' && (
+        <GameOverModal
+          stats={hud.stats}
+          itemDataUrls={assets.itemDataUrls}
+          isGuest={profile.isGuest}
+          onReplay={handleStart}
+          onOpenShop={() => setActiveModal('shop')}
+          onOpenFriends={() => setActiveModal('friends')}
+          onGoogleSignIn={handleGoogleSignIn}
           onHome={handleHome}
         />
       )}
 
-      {hud.phase === 'gameover' && (
-        <GameOverModal
-          stats={hud.stats}
-          itemDataUrls={assets.itemDataUrls}
-          onReplay={handleStart}
-          onHome={handleHome}
+      {activeModal === 'shop' && (
+        <ShopModal
+          assets={assets}
+          profile={profile}
+          onBuy={handleBuyItem}
+          onToggleEquip={handleToggleEquip}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'friends' && (
+        <FriendsModal
+          profile={profile}
+          onProfileChange={setProfile}
+          onGoogleSignIn={handleGoogleSignIn}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'profile' && (
+        <ProfileModal
+          profile={profile}
+          authNotice={authNotice}
+          onProfileChange={setProfile}
+          onGoogleSignIn={handleGoogleSignIn}
+          onSignOut={handleSignOut}
+          onClose={() => setActiveModal('none')}
         />
       )}
     </main>

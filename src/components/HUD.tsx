@@ -5,22 +5,37 @@ interface HUDProps {
   hud: HudSnapshot;
   hummusIconUrl: string;
   beansIconUrl: string;
+  coinDataUrl: string;
   onPause: () => void;
   onToggleMute: () => void;
 }
 
-export function HUD({ hud, hummusIconUrl, beansIconUrl, onPause, onToggleMute }: HUDProps) {
+export function HUD({
+  hud,
+  hummusIconUrl,
+  beansIconUrl,
+  coinDataUrl,
+  onPause,
+  onToggleMute,
+}: HUDProps) {
   return (
     <div className="hud-layer" role="region" aria-label="נתוני משחק">
       <div className="hud-top">
         <div className="hud-score-group">
-          <div className="hud-score-pill">
-            <span className="hud-score-val" id="hud-score">
-              {hud.score.toLocaleString('he-IL')}
-            </span>
-            <span className="hud-dist-val" id="hud-distance">
-              {hud.distance} מ׳
-            </span>
+          <div className="hud-pills-row">
+            <div className="hud-score-pill">
+              <span className="hud-score-val" id="hud-score">
+                {hud.score.toLocaleString('he-IL')}
+              </span>
+              <span className="hud-dist-val" id="hud-distance">
+                {hud.distance} מ׳
+              </span>
+            </div>
+
+            <div className="hud-coin-pill" id="hud-coins" aria-label="מטבעות בריצה">
+              <img src={coinDataUrl} alt="" draggable={false} />
+              <span>{hud.coinsEarned}</span>
+            </div>
           </div>
 
           <div className="hud-badges-row">

@@ -1,6 +1,10 @@
+import { EquippedGear } from './shopCatalog';
+
 export type Lane = -1 | 0 | 1;
 
 export type CollectibleKind = 'hummus' | 'banana' | 'eggplant' | 'beans' | 'fish';
+
+export type RunCollectibleKind = CollectibleKind | 'coin';
 
 export const COLLECTIBLE_ORDER: readonly CollectibleKind[] = [
   'hummus',
@@ -18,6 +22,10 @@ export type GamePhase = 'start' | 'playing' | 'paused' | 'gameover';
 
 export type InputAction = 'left' | 'right' | 'jump' | 'slide';
 
+export type LeroyAnimState = 'idle' | 'run' | 'jump' | 'fall' | 'slide' | 'hit' | 'turbo';
+
+export type DifficultyPhase = 1 | 2 | 3;
+
 export interface PlayerState {
   targetLane: Lane;
   laneX: number;
@@ -27,11 +35,18 @@ export interface PlayerState {
   isJumping: boolean;
   isSliding: boolean;
   slideTimer: number;
+  slideGraceTimer: number;
+  coyoteTimer: number;
   queuedSlideOnLand: boolean;
   runPhase: number;
   squashX: number;
   squashY: number;
+  landSquash: number;
   tilt: number;
+  rodWhip: number;
+  hitTimer: number;
+  celebrateTimer: number;
+  animState: LeroyAnimState;
   hasShield: boolean;
   invulnTimer: number;
   turboCharge: number; // 0..3
@@ -56,7 +71,7 @@ export interface ObstacleEntity {
 
 export interface CollectibleEntity {
   id: number;
-  kind: CollectibleKind;
+  kind: RunCollectibleKind;
   lane: Lane;
   laneX: number; // smooth interpolated x for magnet pull
   z: number;
@@ -121,7 +136,10 @@ export interface RunStats {
   score: number;
   distance: number;
   highScore: number;
+  bestDistance: number;
   isNewHighScore: boolean;
+  coinsEarned: number;
+  totalCoins: number;
   maxCombo: number;
   obstaclesSmashed: number;
   counts: Record<CollectibleKind, number>;
@@ -132,6 +150,10 @@ export interface HudSnapshot {
   score: number;
   distance: number;
   highScore: number;
+  coinsEarned: number;
+  totalCoins: number;
+  speedMetersPerSec: number;
+  difficultyPhase: DifficultyPhase;
   comboCount: number;
   multiplier: number;
   hasShield: boolean;
@@ -156,6 +178,7 @@ export interface AssetsSummary {
   leroyFromFile: boolean;
   itemsFromFile: boolean;
   leroySize: { w: number; h: number };
+  hasRigLayers: boolean;
   sliceBounds: SliceBound[];
 }
 
@@ -199,20 +222,55 @@ export const COLLECTIBLE_META: Record<CollectibleKind, CollectibleMeta> = {
   },
 };
 
+export interface PlayerProfile {
+  uid: string;
+  isGuest: boolean;
+  email: string | null;
+  displayName: string;
+  photoURL: string | null;
+  username: string;
+  friendCode: string;
+  highScore: number;
+  bestDistance: number;
+  coinsBalance: number;
+  ownedItems: string[];
+  equipped: EquippedGear;
+  friends: string[]; // friend UIDs (or local handles in guest mode)
+  lastUpdated: number;
+}
+
+export interface FriendLeaderboardEntry {
+  uid: string;
+  username: string;
+  displayName: string;
+  photoURL: string | null;
+  highScore: number;
+  bestDistance: number;
+  equipped: EquippedGear;
+  isCurrentUser: boolean;
+  isSampleRival?: boolean;
+}
+
 export interface LiroyDebugHandle {
   phase: GamePhase;
   assetsSummary: AssetsSummary;
   stats: RunStats;
   score: number;
   distance: number;
+  coinsEarned: number;
+  totalCoins: number;
+  speedMetersPerSec: number;
+  difficultyPhase: DifficultyPhase;
   comboCount: number;
   multiplier: number;
+  equipped: EquippedGear;
   player: {
     targetLane: Lane;
     laneX: number;
     y: number;
     isJumping: boolean;
     isSliding: boolean;
+    animState: LeroyAnimState;
     hasShield: boolean;
     turboCharge: number;
     turboTimer: number;
@@ -221,6 +279,7 @@ export interface LiroyDebugHandle {
   collectibleCount: number;
   triggerAction: (action: InputAction) => void;
   forcePowerup: (kind: 'shield' | 'turbo' | 'crash') => void;
+  addTestCoins: (amount: number) => void;
   setMuted: (muted: boolean) => void;
 }
 

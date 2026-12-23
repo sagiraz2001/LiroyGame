@@ -1,12 +1,14 @@
+import { drawAnimatedLeroy } from './animation';
 import { GameAssets } from './assets';
+import { EquippedGear } from './shopCatalog';
 import {
   CloudEntity,
   CollectibleEntity,
-  CollectibleKind,
   FloatingText,
   ObstacleEntity,
   Particle,
   PlayerState,
+  RunCollectibleKind,
   SceneryBuoy,
   SeagullEntity,
 } from './types';
@@ -30,18 +32,21 @@ export interface ProjectedPoint {
   laneWidth: number;
 }
 
-export function computeProjection(width: number, height: number): Projection {
+export function computeProjection(
+  width: number,
+  height: number,
+  turboZoom = 0,
+  cameraLift = 0
+): Projection {
   const isPortrait = width < 540 || height > width * 1.1;
-  const trackWidthBottom = isPortrait
-    ? width * 0.92
-    : Math.min(width * 0.62, height * 0.72);
+  const trackWidthBottom = (isPortrait ? width * 0.92 : Math.min(width * 0.62, height * 0.72)) * (1 + turboZoom * 0.08);
   return {
     width,
     height,
     centerX: width * 0.5,
-    yHorizon: height * 0.30,
-    yPlayer: height * 0.835,
-    focal: 18,
+    yHorizon: height * (0.30 - turboZoom * 0.025 + cameraLift * 0.015),
+    yPlayer: height * (0.835 + cameraLift * 0.012),
+    focal: 18 - turboZoom * 3.8,
     zMax: 112,
     trackWidthBottom,
   };
@@ -75,7 +80,9 @@ export interface RenderState {
   height: number;
   shakeX: number;
   shakeY: number;
+  turboZoom: number;
   player: PlayerState;
+  equippedGear: EquippedGear;
   obstacles: ObstacleEntity[];
   collectibles: CollectibleEntity[];
   particles: Particle[];
@@ -86,12 +93,13 @@ export interface RenderState {
   isTitleDemo: boolean;
 }
 
-const COLLECTIBLE_GLOW: Record<CollectibleKind, string> = {
-  hummus: 'rgba(250, 204, 21, 0.52)',
+const COLLECTIBLE_GLOW: Record<RunCollectibleKind, string> = {
+  hummus: 'rgba(250, 204, 21, 0.55)',
   banana: 'rgba(253, 224, 71, 0.36)',
-  eggplant: 'rgba(192, 132, 252, 0.45)',
-  beans: 'rgba(251, 146, 60, 0.5)',
-  fish: 'rgba(56, 189, 248, 0.5)',
+  eggplant: 'rgba(192, 132, 252, 0.48)',
+  beans: 'rgba(251, 146, 60, 0.52)',
+  fish: 'rgba(56, 189, 248, 0.55)',
+  coin: 'rgba(254, 240, 138, 0.65)',
 };
 
 export function renderGame(
@@ -99,22 +107,36 @@ export function renderGame(
   assets: GameAssets,
   state: RenderState
 ): void {
-  const { width, height, time, distance, player } = state;
-  const proj = computeProjection(width, height);
+  const { width, height, time, distance, player, turboZoom } = state;
+  const cameraLift = Math.min(1, player.y * 0.45);
+  const proj = computeProjection(width, height, turboZoom, cameraLift);
+
+  // Subtle swaying pier deck motion for alive coastal feel
+  const pierSway = state.isTitleDemo ? Math.sin(time * 1.4) * 1.5 : Math.sin(time * 2.3) * (1.2 + turboZoom * 1.6);
 
   ctx.save();
   ctx.translate(state.shakeX, state.shakeY);
 
+  // Reactive subtle zoom during Bean Jet Turbo
+  if (turboZoom > 0.005) {
+    const zScale = 1 + turboZoom * 0.045;
+    ctx.translate(width * 0.5, height * 0.5);
+    ctx.scale(zScale, zScale);
+    ctx.translate(-width * 0.5, -height * 0.5);
+  }
+
   // 1. Sky, Sun, Clouds, Islands, Seagulls
   drawSkyAndHorizon(ctx, proj, state);
 
-  // 2. Sparkling Ocean & Buoys
+  // 2. Sparkling Ocean & Water Ripples & Buoys
   drawOceanAndWaves(ctx, proj, time, distance, state.buoys);
 
-  // 3. Wooden Fishing Pier Track & Posts
-  drawPierDeck(ctx, proj, distance, player.turboTimer > 0);
+  // 3. Wooden Fishing Pier Track & Posts (with subtle ocean sway)
+  ctx.save();
+  ctx.translate(pierSway, 0);
+  drawPierDeck(ctx, proj, distance, time, player.turboTimer > 0);
 
-  // 4. Depth-sorted entities + Leroy at z=0
+  // 4. Depth-sorted entities + Articulated Leroy at z=0
   type DrawItem = { z: number; draw: () => void };
   const drawList: DrawItem[] = [];
 
@@ -137,13 +159,31 @@ export function renderGame(
 
   drawList.push({
     z: 0,
-    draw: () => drawLeroy(ctx, proj, assets, player, time, state.isTitleDemo),
+    draw: () => {
+      const ground = project(proj, player.laneX, 0, 0);
+      const foot = project(proj, player.laneX, 0, player.y);
+      const baseHeight = proj.trackWidthBottom * 0.45 * ground.scale;
+      drawAnimatedLeroy(
+        ctx,
+        assets,
+        player,
+        state.equippedGear,
+        foot.x,
+        ground.y,
+        foot.y,
+        baseHeight,
+        ground.scale,
+        time,
+        state.isTitleDemo
+      );
+    },
   });
 
   drawList.sort((a, b) => b.z - a.z);
   for (const entry of drawList) {
     entry.draw();
   }
+  ctx.restore();
 
   // 5. Turbo speed lines around edges
   if (player.turboTimer > 0) {
@@ -167,21 +207,18 @@ function drawSkyAndHorizon(
   const { width, yHorizon } = proj;
   const { time } = state;
 
-  // Sunlit sky gradient
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, yHorizon + 12);
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, yHorizon + 14);
   skyGrad.addColorStop(0, '#0284c7');
   skyGrad.addColorStop(0.55, '#38bdf8');
   skyGrad.addColorStop(0.88, '#bae6fd');
   skyGrad.addColorStop(1, '#fef9c3');
   ctx.fillStyle = skyGrad;
-  ctx.fillRect(-20, -20, width + 40, yHorizon + 42);
+  ctx.fillRect(-30, -30, width + 60, yHorizon + 56);
 
-  // Radiant tropical sun
   const sunX = width * 0.22;
   const sunY = yHorizon * 0.38;
   const sunR = Math.min(width, proj.height) * 0.085;
 
-  // Rotating gentle sunbeams
   ctx.save();
   ctx.translate(sunX, sunY);
   ctx.rotate(time * 0.08);
@@ -211,9 +248,9 @@ function drawSkyAndHorizon(
   ctx.arc(sunX, sunY, sunR * 0.72, 0, Math.PI * 2);
   ctx.fill();
 
-  // Clouds
+  // Parallax clouds (independent puffs — zero notch artifacts!)
   for (const cl of state.clouds) {
-    const cx = cl.x * width;
+    const cx = cl.x * width - state.player.laneX * cl.scale * 9;
     const cy = cl.y * proj.height;
     const s = cl.scale * Math.min(width / 390, 1.35);
     ctx.save();
@@ -238,12 +275,13 @@ function drawSkyAndHorizon(
     ctx.restore();
   }
 
-  // Distant tropical islands at horizon
-  drawIsland(ctx, width * 0.14, yHorizon + 2, width * 0.22, yHorizon * 0.22, '#22a06b');
-  drawIsland(ctx, width * 0.87, yHorizon + 2, width * 0.26, yHorizon * 0.26, '#15803d');
+  // Distant islands with tiny parallax shift
+  const islandShift = -state.player.laneX * 6;
+  drawIsland(ctx, width * 0.14 + islandShift, yHorizon + 2, width * 0.22, yHorizon * 0.22, '#22a06b');
+  drawIsland(ctx, width * 0.87 + islandShift, yHorizon + 2, width * 0.26, yHorizon * 0.26, '#15803d');
 
-  // Tiny distant lighthouse on right island
-  const lhX = width * 0.82;
+  // Distant lighthouse
+  const lhX = width * 0.82 + islandShift;
   const lhY = yHorizon - yHorizon * 0.12;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(lhX - 3, lhY - 16, 6, 16);
@@ -256,7 +294,7 @@ function drawSkyAndHorizon(
   ctx.lineWidth = 2;
   ctx.lineCap = 'round';
   for (const g of state.seagulls) {
-    const gx = g.x * width;
+    const gx = g.x * width - state.player.laneX * 11 * g.scale;
     const gy = g.y * proj.height;
     const flap = Math.sin(time * 6.5 + g.wingPhase) * 5;
     const gs = g.scale * 10;
@@ -284,7 +322,6 @@ function drawIsland(
   ctx.closePath();
   ctx.fill();
 
-  // Warm sandy beach rim
   ctx.fillStyle = '#fde68a';
   ctx.fillRect(cx - w * 0.44, baseY - 3, w * 0.88, 3);
 }
@@ -303,41 +340,38 @@ function drawOceanAndWaves(
   oceanGrad.addColorStop(0.25, '#0284c7');
   oceanGrad.addColorStop(1, '#0c4a6e');
   ctx.fillStyle = oceanGrad;
-  ctx.fillRect(-20, yHorizon, width + 40, height - yHorizon + 24);
+  ctx.fillRect(-30, yHorizon, width + 60, height - yHorizon + 40);
 
-  // Horizon sparkling line
   ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-  ctx.fillRect(0, yHorizon, width, 2);
+  ctx.fillRect(-20, yHorizon, width + 40, 2);
 
-  // Perspective wave crests synced to run speed
+  // Perspective wave crests
   const waveSpacing = 9;
   const offset = distance % waveSpacing;
   for (let i = 0; i < 12; i++) {
     const z = i * waveSpacing - offset + 2;
     if (z <= 0 || z > proj.zMax) continue;
     const p = project(proj, 0, z, 0);
-    const alpha = Math.min(0.42, p.t * 0.48);
+    const alpha = Math.min(0.45, p.t * 0.5);
     ctx.strokeStyle = `rgba(224, 242, 254, ${alpha})`;
-    ctx.lineWidth = Math.max(1, p.scale * 3);
-    const crestW = 28 + p.scale * 54;
-    const shimmer = Math.sin(time * 3 + i * 1.4) * 14 * p.scale;
+    ctx.lineWidth = Math.max(1, p.scale * 3.1);
+    const crestW = 30 + p.scale * 56;
+    const shimmer = Math.sin(time * 3.1 + i * 1.4) * 16 * p.scale;
 
-    // Left water crests
     const lx = p.x - p.laneWidth * 2.25 + shimmer;
     ctx.beginPath();
     ctx.moveTo(lx - crestW * 0.5, p.y);
-    ctx.quadraticCurveTo(lx, p.y - 4 * p.scale, lx + crestW * 0.5, p.y);
+    ctx.quadraticCurveTo(lx, p.y - 4.5 * p.scale, lx + crestW * 0.5, p.y);
     ctx.stroke();
 
-    // Right water crests
     const rx = p.x + p.laneWidth * 2.25 - shimmer;
     ctx.beginPath();
     ctx.moveTo(rx - crestW * 0.5, p.y);
-    ctx.quadraticCurveTo(rx, p.y - 4 * p.scale, rx + crestW * 0.5, p.y);
+    ctx.quadraticCurveTo(rx, p.y - 4.5 * p.scale, rx + crestW * 0.5, p.y);
     ctx.stroke();
   }
 
-  // Sun sparkles on left sea
+  // Soft rounded sun shimmer ovals
   for (let i = 0; i < 14; i++) {
     const t = i / 13;
     const sy = yHorizon + 8 + t * (height - yHorizon) * 0.44;
@@ -350,23 +384,44 @@ function drawOceanAndWaves(
     ctx.fill();
   }
 
+  // Animated water ripple rings flanking the pier
+  for (let i = 0; i < 6; i++) {
+    const z = ((i * 19 - distance) % 108 + 108) % 108;
+    if (z < 2 || z > 95) continue;
+    const ripplePhase = (time * 1.1 + i * 0.37) % 1;
+    for (const side of [-1, 1] as const) {
+      const rp = project(proj, side * 1.88, z, 0);
+      ctx.strokeStyle = `rgba(186, 230, 253, ${(1 - ripplePhase) * 0.45})`;
+      ctx.lineWidth = Math.max(1, 2.2 * rp.scale);
+      ctx.beginPath();
+      ctx.ellipse(
+        rp.x,
+        rp.y + 8 * rp.scale,
+        (16 + ripplePhase * 34) * rp.scale,
+        (5 + ripplePhase * 10) * rp.scale,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.stroke();
+    }
+  }
+
   // Bobbing ocean buoys
   for (const buoy of buoys) {
     if (buoy.z <= -3 || buoy.z > proj.zMax - 4) continue;
     const p = project(proj, buoy.side * 2.38, buoy.z, 0);
-    const bob = Math.sin(time * 4.2 + buoy.bobPhase) * 4 * p.scale;
+    const bob = Math.sin(time * 4.2 + buoy.bobPhase) * 4.5 * p.scale;
     const s = p.scale;
     ctx.save();
     ctx.translate(p.x, p.y + bob);
 
-    // Water ring
     ctx.strokeStyle = 'rgba(224, 242, 254, 0.65)';
     ctx.lineWidth = Math.max(1, 2 * s);
     ctx.beginPath();
     ctx.ellipse(0, 4 * s, 20 * s, 6 * s, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Buoy body
     ctx.fillStyle = buoy.color;
     ctx.strokeStyle = '#0f2942';
     ctx.lineWidth = Math.max(1, 2 * s);
@@ -379,11 +434,9 @@ function drawOceanAndWaves(
     ctx.fill();
     ctx.stroke();
 
-    // White nautical stripe
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(-10 * s, -12 * s, 20 * s, 6 * s);
 
-    // Top lamp
     ctx.fillStyle = '#fef08a';
     ctx.beginPath();
     ctx.arc(0, -25 * s, 4.5 * s, 0, Math.PI * 2);
@@ -397,6 +450,7 @@ function drawPierDeck(
   ctx: CanvasRenderingContext2D,
   proj: Projection,
   distance: number,
+  time: number,
   turboActive: boolean
 ): void {
   const farLeft = project(proj, -1.5, proj.zMax, 0);
@@ -404,7 +458,6 @@ function drawPierDeck(
   const nearLeft = project(proj, -1.5, -5.5, 0);
   const nearRight = project(proj, 1.5, -5.5, 0);
 
-  // Dark water shadow beneath pier deck edges
   ctx.fillStyle = 'rgba(7, 35, 62, 0.42)';
   ctx.beginPath();
   ctx.moveTo(farLeft.x - 10, farLeft.y);
@@ -414,7 +467,6 @@ function drawPierDeck(
   ctx.closePath();
   ctx.fill();
 
-  // Base warm oak wooden deck
   const deckGrad = ctx.createLinearGradient(0, proj.yHorizon, 0, proj.height);
   deckGrad.addColorStop(0, '#9a6332');
   deckGrad.addColorStop(0.5, '#c68a51');
@@ -428,7 +480,6 @@ function drawPierDeck(
   ctx.closePath();
   ctx.fill();
 
-  // Alternating horizontal scrolling planks
   const plankLen = 2.6;
   const startIndex = Math.floor(distance / plankLen);
   const endIndex = startIndex + Math.ceil(proj.zMax / plankLen) + 2;
@@ -453,7 +504,6 @@ function drawPierDeck(
     ctx.closePath();
     ctx.fill();
 
-    // Seam line between planks
     ctx.strokeStyle = 'rgba(72, 39, 14, 0.42)';
     ctx.lineWidth = Math.max(1, lz0.scale * 2.2);
     ctx.beginPath();
@@ -462,11 +512,10 @@ function drawPierDeck(
     ctx.stroke();
   }
 
-  // Turbo golden sheen along pier
   if (turboActive) {
     const sheen = ctx.createLinearGradient(0, proj.yHorizon, 0, proj.height);
-    sheen.addColorStop(0, 'rgba(34, 211, 238, 0.18)');
-    sheen.addColorStop(1, 'rgba(250, 204, 21, 0.22)');
+    sheen.addColorStop(0, 'rgba(34, 211, 238, 0.2)');
+    sheen.addColorStop(1, 'rgba(250, 204, 21, 0.24)');
     ctx.fillStyle = sheen;
     ctx.beginPath();
     ctx.moveTo(farLeft.x, farLeft.y);
@@ -477,11 +526,10 @@ function drawPierDeck(
     ctx.fill();
   }
 
-  // Clear 3-lane painted sunlit rope dividers
   for (const laneEdge of [-0.5, 0.5]) {
     const f = project(proj, laneEdge, proj.zMax, 0);
     const n = project(proj, laneEdge, -5.5, 0);
-    ctx.strokeStyle = turboActive ? 'rgba(254, 240, 138, 0.92)' : 'rgba(255, 247, 237, 0.72)';
+    ctx.strokeStyle = turboActive ? 'rgba(254, 240, 138, 0.94)' : 'rgba(255, 247, 237, 0.72)';
     ctx.lineWidth = Math.max(2, proj.trackWidthBottom * 0.014);
     ctx.setLineDash([14, 10]);
     ctx.lineDashOffset = (distance * 12) % 24;
@@ -492,7 +540,6 @@ function drawPierDeck(
     ctx.setLineDash([]);
   }
 
-  // Outer wooden side beams
   for (const side of [-1, 1] as const) {
     const f = project(proj, side * 1.5, proj.zMax, 0);
     const n = project(proj, side * 1.5, -5.5, 0);
@@ -511,10 +558,11 @@ function drawPierDeck(
     ctx.stroke();
   }
 
-  // Scrolling wooden pier posts & sagging harbor ropes rushing past!
+  // Scrolling wooden posts & gently swaying harbor ropes
   const postSpacing = 12;
   const firstPost = Math.floor(distance / postSpacing);
   const lastPost = firstPost + Math.ceil(proj.zMax / postSpacing) + 1;
+  const ropeBounce = Math.sin(time * 3.6) * 3.5;
 
   for (let i = lastPost; i >= firstPost; i--) {
     const z = i * postSpacing - distance;
@@ -528,11 +576,11 @@ function drawPierDeck(
       const postW = 18 * s;
       const postH = 62 * s;
 
-      // Rope connecting to the farther post
       if (nextZ < proj.zMax) {
         const pNext = project(proj, side * 1.56, nextZ, 0);
         const midX = (p.x + pNext.x) * 0.5;
-        const midY = (p.y - postH * 0.72 + pNext.y - 62 * pNext.scale * 0.72) * 0.5 + 16 * s;
+        const midY =
+          (p.y - postH * 0.72 + pNext.y - 62 * pNext.scale * 0.72) * 0.5 + (16 + ropeBounce) * s;
         ctx.strokeStyle = '#e7d0a6';
         ctx.lineWidth = Math.max(1, 5.5 * s);
         ctx.beginPath();
@@ -544,7 +592,6 @@ function drawPierDeck(
         ctx.stroke();
       }
 
-      // Post body
       ctx.fillStyle = '#7c4a1d';
       ctx.strokeStyle = '#3b210b';
       ctx.lineWidth = Math.max(1, 2.2 * s);
@@ -553,7 +600,6 @@ function drawPierDeck(
       ctx.fill();
       ctx.stroke();
 
-      // Post highlight + rope cap
       ctx.fillStyle = '#b4743f';
       ctx.fillRect(p.x - postW * 0.25, p.y - postH + 4 * s, postW * 0.28, postH - 4 * s);
 
@@ -576,17 +622,23 @@ function drawCollectible(
   const pos = project(proj, c.laneX, c.z, c.yWorld + bob);
   const s = pos.scale;
 
-  // Ground shadow ellipse (smaller when fish is high in the air)
-  const heightShrink = Math.max(0.45, 1 - c.yWorld * 0.42);
+  const heightShrink = Math.max(0.42, 1 - c.yWorld * 0.42);
   ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
   ctx.beginPath();
-  ctx.ellipse(ground.x, ground.y, 26 * ground.scale * heightShrink, 9 * ground.scale * heightShrink, 0, 0, Math.PI * 2);
+  ctx.ellipse(
+    ground.x,
+    ground.y,
+    25 * ground.scale * heightShrink,
+    8.5 * ground.scale * heightShrink,
+    0,
+    0,
+    Math.PI * 2
+  );
   ctx.fill();
 
-  // Subtle water splash halo underneath elevated mid-air fish
   if (c.kind === 'fish' && c.yWorld > 0.35) {
     const pulse = (time * 1.8 + c.bobPhase) % 1;
-    ctx.strokeStyle = `rgba(56, 189, 248, ${(1 - pulse) * 0.7})`;
+    ctx.strokeStyle = `rgba(56, 189, 248, ${(1 - pulse) * 0.72})`;
     ctx.lineWidth = Math.max(1, 2.5 * ground.scale);
     ctx.beginPath();
     ctx.ellipse(
@@ -601,10 +653,9 @@ function drawCollectible(
     ctx.stroke();
   }
 
-  // Magnet trail line during Bean Jet Turbo
   if (c.magnetized && player.turboTimer > 0) {
     const pPos = project(proj, player.laneX, 0, player.y + 0.5);
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.58)';
     ctx.lineWidth = Math.max(1.5, 4 * s);
     ctx.setLineDash([6, 6]);
     ctx.beginPath();
@@ -614,11 +665,18 @@ function drawCollectible(
     ctx.setLineDash([]);
   }
 
-  const iconSize = (c.kind === 'banana' ? 68 : 76) * s * (c.isGolden ? 1.15 : 1);
+  const isCoin = c.kind === 'coin';
+  const iconSize = (isCoin ? 56 : c.kind === 'banana' ? 68 : 76) * s * (c.isGolden ? 1.15 : 1);
 
-  // Soft radial glow behind item
   const glowR = iconSize * 0.76;
-  const glow = ctx.createRadialGradient(pos.x, pos.y - iconSize * 0.36, 2, pos.x, pos.y - iconSize * 0.36, glowR);
+  const glow = ctx.createRadialGradient(
+    pos.x,
+    pos.y - iconSize * 0.36,
+    2,
+    pos.x,
+    pos.y - iconSize * 0.36,
+    glowR
+  );
   glow.addColorStop(0, c.isGolden ? 'rgba(254, 240, 138, 0.92)' : COLLECTIBLE_GLOW[c.kind]);
   glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = glow;
@@ -626,7 +684,6 @@ function drawCollectible(
   ctx.arc(pos.x, pos.y - iconSize * 0.36, glowR, 0, Math.PI * 2);
   ctx.fill();
 
-  // Golden bean sparkle ring
   if (c.isGolden) {
     ctx.strokeStyle = '#fef08a';
     ctx.lineWidth = Math.max(2, 4 * s);
@@ -635,11 +692,19 @@ function drawCollectible(
     ctx.stroke();
   }
 
-  const sprite = assets.items[c.kind];
+  const sprite = c.kind === 'coin' ? assets.coinSprite : assets.items[c.kind];
   ctx.save();
   ctx.translate(pos.x, pos.y - iconSize * 0.36);
-  const wobble = Math.sin(time * 4.2 + c.bobPhase) * 0.08;
-  ctx.rotate(wobble);
+
+  if (isCoin) {
+    // Crisp 3D coin-spin illusion!
+    const spinX = Math.max(0.22, Math.abs(Math.cos(time * 4.8 + c.bobPhase)));
+    ctx.scale(spinX, 1);
+  } else {
+    const wobble = Math.sin(time * 4.2 + c.bobPhase) * 0.08;
+    ctx.rotate(wobble);
+  }
+
   if (c.isGolden) {
     ctx.filter = 'brightness(1.2) saturate(1.5) drop-shadow(0 0 8px #facc15)';
   }
@@ -669,11 +734,9 @@ function drawObstacle(
 
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  const strokeW = Math.max(1.5, 3.4 * s);
   ctx.strokeStyle = '#0f2942';
-  ctx.lineWidth = strokeW;
+  ctx.lineWidth = Math.max(1.5, 3.4 * s);
 
-  // Ground shadow
   if (!o.smashed) {
     ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
     ctx.beginPath();
@@ -682,7 +745,7 @@ function drawObstacle(
   }
 
   if (o.kind === 'low') {
-    drawLowObstacle(ctx, w, s, o.variant);
+    drawLowObstacle(ctx, w, s, o.variant, time);
   } else if (o.kind === 'high') {
     drawHighObstacle(ctx, w, s, o.variant, time);
   } else {
@@ -696,22 +759,20 @@ function drawLowObstacle(
   ctx: CanvasRenderingContext2D,
   w: number,
   s: number,
-  variant: number
+  variant: number,
+  time: number
 ): void {
-  const h = w * 0.44;
+  const h = w * 0.42;
   if (variant === 0) {
-    // Wooden fishing crate
     ctx.fillStyle = '#d98a3f';
     ctx.beginPath();
     ctx.roundRect(-w * 0.46, -h, w * 0.92, h, 6 * s);
     ctx.fill();
     ctx.stroke();
 
-    // Inner recessed panel
     ctx.fillStyle = '#b46926';
     ctx.fillRect(-w * 0.36, -h * 0.82, w * 0.72, h * 0.64);
 
-    // Diagonal brace slats
     ctx.strokeStyle = '#f3b775';
     ctx.lineWidth = Math.max(1.5, 5 * s);
     ctx.beginPath();
@@ -725,12 +786,10 @@ function drawLowObstacle(
     ctx.lineWidth = Math.max(1.5, 3 * s);
     ctx.strokeRect(-w * 0.36, -h * 0.82, w * 0.72, h * 0.64);
 
-    // Top hazard jump rim
     ctx.fillStyle = '#facc15';
-    ctx.fillRect(-w * 0.44, -h - 4 * s, w * 0.88, 7 * s);
-    ctx.strokeRect(-w * 0.44, -h - 4 * s, w * 0.88, 7 * s);
+    ctx.fillRect(-w * 0.45, -h - 4 * s, w * 0.9, 7 * s);
+    ctx.strokeRect(-w * 0.45, -h - 4 * s, w * 0.9, 7 * s);
   } else if (variant === 1) {
-    // Pair of low wooden harbor barrels
     for (const dx of [-w * 0.22, w * 0.22]) {
       const bw = w * 0.4;
       ctx.fillStyle = '#9a4f23';
@@ -738,16 +797,13 @@ function drawLowObstacle(
       ctx.roundRect(dx - bw / 2, -h * 1.05, bw, h * 1.05, 10 * s);
       ctx.fill();
       ctx.stroke();
-      // Iron hoops
       ctx.fillStyle = '#475569';
       ctx.fillRect(dx - bw * 0.5, -h * 0.82, bw, 5 * s);
       ctx.fillRect(dx - bw * 0.5, -h * 0.28, bw, 5 * s);
-      // Highlight
       ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
       ctx.fillRect(dx - bw * 0.26, -h * 0.9, bw * 0.16, h * 0.78);
     }
   } else {
-    // Coiled harbor rope & tangled fishing net pile
     ctx.fillStyle = '#d6b47c';
     ctx.beginPath();
     ctx.ellipse(0, -h * 0.42, w * 0.46, h * 0.45, 0, 0, Math.PI * 2);
@@ -760,7 +816,6 @@ function drawLowObstacle(
     ctx.fill();
     ctx.stroke();
 
-    // Cork floaters
     ctx.fillStyle = '#f97316';
     for (const fx of [-w * 0.24, 0, w * 0.24]) {
       ctx.beginPath();
@@ -770,14 +825,15 @@ function drawLowObstacle(
     }
   }
 
-  // Upward subtle chevron hint on close low obstacles
-  if (s > 0.36) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.lineWidth = Math.max(1.5, 3.2 * s);
+  // Clear pulsing jump chevron telegraph
+  if (s > 0.33) {
+    const bounce = Math.sin(time * 7) * 4 * s;
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.95)';
+    ctx.lineWidth = Math.max(2, 3.8 * s);
     ctx.beginPath();
-    ctx.moveTo(-10 * s, -h - 14 * s);
-    ctx.lineTo(0, -h - 24 * s);
-    ctx.lineTo(10 * s, -h - 14 * s);
+    ctx.moveTo(-11 * s, -h - 14 * s + bounce);
+    ctx.lineTo(0, -h - 25 * s + bounce);
+    ctx.lineTo(11 * s, -h - 14 * s + bounce);
     ctx.stroke();
   }
 }
@@ -790,10 +846,9 @@ function drawHighObstacle(
   time: number
 ): void {
   const totalH = w * 1.18;
-  const gapY = w * 0.52; // generous clear gap underneath for sliding!
+  const gapY = w * 0.56;
   const postW = w * 0.14;
 
-  // Left & right supporting wooden posts
   ctx.fillStyle = '#7c4a1d';
   for (const sx of [-w * 0.44, w * 0.44]) {
     ctx.beginPath();
@@ -803,7 +858,6 @@ function drawHighObstacle(
   }
 
   if (variant === 0) {
-    // Pier archway with hanging warning sign
     ctx.fillStyle = '#b45309';
     ctx.beginPath();
     ctx.roundRect(-w * 0.52, -totalH - 4 * s, w * 1.04, 16 * s, 4 * s);
@@ -820,24 +874,23 @@ function drawHighObstacle(
     ctx.fill();
     ctx.stroke();
 
-    // Red-and-yellow hazard stripes bar
     ctx.fillStyle = '#ef4444';
     ctx.fillRect(-w * 0.36, 8 * s, w * 0.72, 8 * s);
     if (s > 0.32) {
       ctx.fillStyle = '#0f2942';
       ctx.font = `900 ${Math.max(9, Math.round(18 * s))}px Rubik, sans-serif`;
+      ctx.direction = 'rtl';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('זהירות!', 0, (totalH - gapY) * 0.52);
     }
     ctx.restore();
   } else if (variant === 1) {
-    // Overhead ropes with colorful nautical pennant flags
     ctx.strokeStyle = '#e7d0a6';
     ctx.lineWidth = Math.max(2, 6 * s);
     ctx.beginPath();
-    ctx.moveTo(-w * 0.45, -gapY - 18 * s);
-    ctx.lineTo(w * 0.45, -gapY - 18 * s);
+    ctx.moveTo(-w * 0.45, -gapY - 16 * s);
+    ctx.lineTo(w * 0.45, -gapY - 16 * s);
     ctx.moveTo(-w * 0.45, -totalH + 8 * s);
     ctx.lineTo(w * 0.45, -totalH + 8 * s);
     ctx.stroke();
@@ -851,20 +904,18 @@ function drawHighObstacle(
       ctx.beginPath();
       ctx.moveTo(fx - w * 0.08, -totalH + 8 * s);
       ctx.lineTo(fx + w * 0.08, -totalH + 8 * s);
-      ctx.lineTo(fx, -gapY - 6 * s + Math.sin(time * 8 + i) * 3 * s);
+      ctx.lineTo(fx, -gapY - 4 * s + Math.sin(time * 8 + i) * 3 * s);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
     }
   } else {
-    // Overhead painted harbor crossbar with lifebuoy
     ctx.fillStyle = '#0ea5e9';
     ctx.beginPath();
     ctx.roundRect(-w * 0.52, -totalH, w * 1.04, totalH - gapY, 8 * s);
     ctx.fill();
     ctx.stroke();
 
-    // Lifebuoy emblem
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(0, -(totalH + gapY) * 0.5, 19 * s, 0, Math.PI * 2);
@@ -880,14 +931,14 @@ function drawHighObstacle(
     ctx.stroke();
   }
 
-  // Downward chevron arrow pointing to the slide gap underneath
-  if (s > 0.34) {
+  // Clear glowing slide-under chevron
+  if (s > 0.33) {
     const arrowY = -gapY * 0.45 + Math.sin(time * 7) * 4 * s;
-    ctx.strokeStyle = 'rgba(254, 240, 138, 0.95)';
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.96)';
     ctx.lineWidth = Math.max(2, 4 * s);
     ctx.beginPath();
     ctx.moveTo(-12 * s, arrowY - 8 * s);
-    ctx.lineTo(0, arrowY + 4 * s);
+    ctx.lineTo(0, arrowY + 5 * s);
     ctx.lineTo(12 * s, arrowY - 8 * s);
     ctx.stroke();
   }
@@ -902,11 +953,9 @@ function drawFullObstacle(
 ): void {
   const h = w * 1.12;
   if (variant === 0) {
-    // Colorful small fishing boat blocking the lane
     const rock = Math.sin(time * 3) * 0.025;
     ctx.save();
     ctx.rotate(rock);
-    // Hull
     ctx.fillStyle = '#ef4444';
     ctx.beginPath();
     ctx.moveTo(-w * 0.48, -h * 0.25);
@@ -917,28 +966,24 @@ function drawFullObstacle(
     ctx.fill();
     ctx.stroke();
 
-    // White upper gunwale
     ctx.fillStyle = '#f8fafc';
     ctx.beginPath();
     ctx.roundRect(-w * 0.46, -h * 0.45, w * 0.92, h * 0.22, 6 * s);
     ctx.fill();
     ctx.stroke();
 
-    // Wheelhouse cabin
     ctx.fillStyle = '#0284c7';
     ctx.beginPath();
     ctx.roundRect(-w * 0.3, -h * 0.88, w * 0.6, h * 0.44, 8 * s);
     ctx.fill();
     ctx.stroke();
 
-    // Cabin window
     ctx.fillStyle = '#bae6fd';
     ctx.beginPath();
     ctx.roundRect(-w * 0.22, -h * 0.78, w * 0.44, h * 0.22, 4 * s);
     ctx.fill();
     ctx.stroke();
 
-    // Mast & flag
     ctx.strokeStyle = '#7c4a1d';
     ctx.lineWidth = Math.max(2, 5 * s);
     ctx.beginPath();
@@ -957,7 +1002,6 @@ function drawFullObstacle(
     ctx.stroke();
     ctx.restore();
   } else if (variant === 1) {
-    // Giant mossy harbor boulder
     ctx.fillStyle = '#64748b';
     ctx.beginPath();
     ctx.moveTo(-w * 0.46, 0);
@@ -970,7 +1014,6 @@ function drawFullObstacle(
     ctx.fill();
     ctx.stroke();
 
-    // Rock shading facet
     ctx.fillStyle = '#475569';
     ctx.beginPath();
     ctx.moveTo(0, -h * 0.89);
@@ -981,34 +1024,29 @@ function drawFullObstacle(
     ctx.closePath();
     ctx.fill();
 
-    // Moss / seaweed cap
     ctx.fillStyle = '#22c55e';
     ctx.beginPath();
     ctx.ellipse(-w * 0.06, -h * 0.78, w * 0.24, h * 0.11, -0.15, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Specular glint
     ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
     ctx.beginPath();
     ctx.ellipse(-w * 0.2, -h * 0.55, w * 0.08, h * 0.12, 0.35, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    // Striped fish market stall
     ctx.fillStyle = '#b45309';
     ctx.beginPath();
     ctx.roundRect(-w * 0.44, -h * 0.5, w * 0.88, h * 0.5, 5 * s);
     ctx.fill();
     ctx.stroke();
 
-    // Poles
     ctx.fillStyle = '#7c4a1d';
     ctx.fillRect(-w * 0.42, -h * 0.94, w * 0.09, h * 0.46);
     ctx.strokeRect(-w * 0.42, -h * 0.94, w * 0.09, h * 0.46);
     ctx.fillRect(w * 0.33, -h * 0.94, w * 0.09, h * 0.46);
     ctx.strokeRect(w * 0.33, -h * 0.94, w * 0.09, h * 0.46);
 
-    // Striped canopy awning
     const stripes = 5;
     const sw = (w * 0.98) / stripes;
     for (let i = 0; i < stripes; i++) {
@@ -1019,7 +1057,6 @@ function drawFullObstacle(
       ctx.stroke();
     }
 
-    // Little silver fish display on counter
     ctx.fillStyle = '#bae6fd';
     ctx.beginPath();
     ctx.ellipse(0, -h * 0.52, w * 0.3, h * 0.07, 0, 0, Math.PI * 2);
@@ -1028,133 +1065,11 @@ function drawFullObstacle(
     if (s > 0.34) {
       ctx.fillStyle = '#fef08a';
       ctx.font = `900 ${Math.max(9, Math.round(16 * s))}px Rubik, sans-serif`;
+      ctx.direction = 'rtl';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('דגים', 0, -h * 0.24);
     }
-  }
-}
-
-function drawLeroy(
-  ctx: CanvasRenderingContext2D,
-  proj: Projection,
-  assets: GameAssets,
-  player: PlayerState,
-  time: number,
-  isTitleDemo: boolean
-): void {
-  const ground = project(proj, player.laneX, 0, 0);
-  const footPos = project(proj, player.laneX, 0, player.y);
-  const s = ground.scale;
-
-  // Dynamic ground shadow shrinking smoothly with jump altitude
-  const shadowScale = Math.max(0.42, 1 - player.y * 0.48);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
-  ctx.beginPath();
-  ctx.ellipse(
-    ground.x,
-    ground.y + 4 * s,
-    44 * s * shadowScale,
-    13 * s * shadowScale,
-    0,
-    0,
-    Math.PI * 2
-  );
-  ctx.fill();
-
-  const sprite = assets.leroy;
-  const aspect = sprite.width / Math.max(1, sprite.height);
-  const baseHeight = proj.trackWidthBottom * 0.44 * s;
-  const baseWidth = baseHeight * aspect;
-
-  // Rhythmic procedural running bounce + squash/stretch
-  const runBounce = player.isJumping || player.isSliding ? 0 : Math.abs(Math.sin(player.runPhase)) * 11 * s;
-  const breath = Math.sin(player.runPhase * 2) * 0.04;
-  let sx = player.squashX * (1 - breath * 0.5);
-  let sy = player.squashY * (1 + breath * 0.5);
-  let rot = player.tilt;
-
-  if (player.isSliding) {
-    sx *= 1.24;
-    sy *= 0.56;
-    rot += 0.14;
-  } else if (player.isJumping) {
-    sx *= 0.93;
-    sy *= 1.07;
-  } else if (!isTitleDemo) {
-    rot += Math.sin(player.runPhase) * 0.055;
-  }
-
-  // Invulnerability shimmer after shield break
-  const blinkAlpha =
-    player.invulnTimer > 0 && Math.floor(time * 16) % 2 === 0 ? 0.55 : 1;
-
-  ctx.save();
-  ctx.globalAlpha = blinkAlpha;
-  ctx.translate(footPos.x, footPos.y - runBounce);
-
-  // Crash tumble
-  if (player.crashProgress > 0) {
-    ctx.rotate(player.crashProgress * -0.95);
-    ctx.translate(0, Math.sin(player.crashProgress * Math.PI) * -32);
-  }
-
-  // Bean Jet Turbo golden-cyan aura behind Leroy
-  if (player.turboTimer > 0) {
-    const auraR = baseHeight * 0.62;
-    const aura = ctx.createRadialGradient(0, -baseHeight * 0.46, auraR * 0.15, 0, -baseHeight * 0.46, auraR);
-    aura.addColorStop(0, 'rgba(254, 240, 138, 0.78)');
-    aura.addColorStop(0.55, 'rgba(34, 211, 238, 0.48)');
-    aura.addColorStop(1, 'rgba(34, 211, 238, 0)');
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(0, -baseHeight * 0.46, auraR, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Comic jet boost flame puffs underneath
-    const pulse = 0.8 + Math.sin(time * 38) * 0.25;
-    ctx.fillStyle = '#fef08a';
-    ctx.beginPath();
-    ctx.ellipse(0, 6 * s, 26 * s * pulse, 16 * s * pulse, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.rotate(rot);
-  ctx.scale(sx, sy);
-
-  // Draw Leroy sprite anchored at feet
-  ctx.drawImage(sprite, -baseWidth / 2, -baseHeight + 6 * s, baseWidth, baseHeight);
-  ctx.restore();
-
-  // Hummus Wipe Shield ("מגן ניגוב") glowing golden cream bubble around Leroy
-  if (player.hasShield) {
-    const cy = footPos.y - runBounce - baseHeight * (player.isSliding ? 0.3 : 0.48);
-    const rx = baseWidth * (player.isSliding ? 0.62 : 0.56);
-    const ry = baseHeight * (player.isSliding ? 0.38 : 0.56);
-    ctx.save();
-    const shieldGrad = ctx.createRadialGradient(footPos.x, cy, rx * 0.3, footPos.x, cy, Math.max(rx, ry));
-    shieldGrad.addColorStop(0, 'rgba(254, 243, 199, 0.08)');
-    shieldGrad.addColorStop(0.75, 'rgba(250, 204, 21, 0.25)');
-    shieldGrad.addColorStop(1, 'rgba(245, 158, 11, 0.58)');
-    ctx.fillStyle = shieldGrad;
-    ctx.strokeStyle = 'rgba(254, 240, 138, 0.92)';
-    ctx.lineWidth = Math.max(2.5, 4.5 * s);
-    ctx.beginPath();
-    ctx.ellipse(footPos.x, cy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Orbiting sesame/chickpea golden sparkles
-    ctx.fillStyle = '#fffbeb';
-    for (let i = 0; i < 4; i++) {
-      const a = time * 3.4 + (i * Math.PI) / 2;
-      const ox = footPos.x + Math.cos(a) * rx;
-      const oy = cy + Math.sin(a) * ry * 0.88;
-      ctx.beginPath();
-      ctx.arc(ox, oy, 4.5 * s, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
   }
 }
 
@@ -1165,12 +1080,12 @@ function drawSpeedLines(
   time: number
 ): void {
   ctx.save();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
   ctx.lineWidth = 3;
   ctx.lineCap = 'round';
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 14; i++) {
     const side = i % 2 === 0 ? 0 : 1;
-    const progress = ((time * 4.5 + i * 0.31) % 1);
+    const progress = (time * 4.8 + i * 0.31) % 1;
     const x = side === 0 ? width * (0.04 + progress * 0.14) : width * (0.96 - progress * 0.14);
     const y = height * ((i * 0.17 + progress * 0.6) % 1);
     const len = 45 + (i % 3) * 28;
@@ -1217,6 +1132,17 @@ function drawParticles(ctx: CanvasRenderingContext2D, particles: Particle[]): vo
         ctx.moveTo(0, -p.size);
         ctx.quadraticCurveTo(p.size * 0.9, 0, 0, p.size);
         ctx.quadraticCurveTo(-p.size * 0.9, 0, 0, -p.size);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      case 'star':
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const r = i % 2 === 0 ? p.size : p.size * 0.45;
+          const a = (i * Math.PI) / 5;
+          if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
         ctx.closePath();
         ctx.fill();
         break;
