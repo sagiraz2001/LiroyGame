@@ -511,33 +511,93 @@ export async function updateUsername(
   const { username, usernameLower } = check;
 
   if (!profile.isGuest && isFirebaseConfigured) {
+    const uid = auth.currentUser?.uid ?? profile.uid;
+    const prevLower = profile.usernameLower ? profile.usernameLower.trim().toLowerCase() : '';
+
     try {
       await runTransaction(db, async (tx) => {
+        // 1. ALL READS FIRST (Firestore requires every tx.get before any tx.set / tx.delete)
         const newRef = doc(db, 'usernames', usernameLower);
+        const userRef = doc(db, 'users', uid);
+        const oldRef = prevLower && prevLower !== usernameLower ? doc(db, 'usernames', prevLower) : null;
+
         const newSnap = await tx.get(newRef);
-        if (newSnap.exists() && newSnap.data()?.uid !== profile.uid) {
+        const oldSnap = oldRef ? await tx.get(oldRef) : null;
+        const userSnap = await tx.get(userRef);
+
+        if (newSnap.exists() && newSnap.data()?.uid !== uid) {
           throw new Error('TAKEN');
         }
-        // Reserve usernames/{usernameLower} with { uid, username }
-        tx.set(newRef, { uid: profile.uid, username });
-        if (profile.usernameLower && profile.usernameLower !== usernameLower) {
-          const oldRef = doc(db, 'usernames', profile.usernameLower);
-          const oldSnap = await tx.get(oldRef);
-          if (oldSnap.exists() && oldSnap.data()?.uid === profile.uid) {
-            tx.delete(oldRef);
-          }
+
+        // 2. ALL WRITES AFTER READS
+        tx.set(newRef, { uid, username });
+
+        if (oldRef && oldSnap && oldSnap.exists() && oldSnap.data()?.uid === uid) {
+          tx.delete(oldRef);
         }
-        tx.set(
-          doc(db, 'users', profile.uid),
-          { username, usernameLower, updatedAt: Date.now() },
-          { merge: true }
-        );
+
+        const now = Date.now();
+        if (userSnap.exists()) {
+          tx.set(
+            userRef,
+            {
+              username,
+              usernameLower,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        } else {
+          tx.set(
+            userRef,
+            {
+              uid,
+              username,
+              usernameLower,
+              displayName: profile.displayName,
+              photoURL: profile.photoURL,
+              friendCode: profile.friendCode,
+              highScore: profile.highScore,
+              bestDistance: profile.bestDistance,
+              coinsBalance: profile.coinsBalance,
+              ownedItems: profile.ownedItems,
+              equippedItems: profile.equipped,
+              friends: profile.friends,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        }
       });
     } catch (err: unknown) {
-      if (err instanceof Error && err.message === 'TAKEN') {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      const message = err instanceof Error ? err.message : String(err);
+
+      console.error('[LiroyGame][updateUsername] Firestore error:', {
+        code: code || 'unknown',
+        message,
+        uid,
+        usernameLower,
+        err,
+      });
+
+      if (message === 'TAKEN' || code === 'already-exists') {
         return { ok: false, error: 'שם המשתמש כבר תפוס. בחרו שם אחר!' };
       }
-      return { ok: false, error: 'לא ניתן לעדכן כרגע מול השרת. נסו שוב.' };
+      if (code === 'permission-denied') {
+        return { ok: false, error: 'אין הרשאה לעדכן בשרת. בדקו את כללי Firestore.' };
+      }
+      if (code === 'unauthenticated') {
+        return { ok: false, error: 'פג תוקף ההתחברות. התחברו מחדש עם Google.' };
+      }
+      if (code === 'unavailable' || code === 'deadline-exceeded') {
+        return { ok: false, error: 'אין חיבור יציב לשרת כרגע. נסו שוב בעוד רגע.' };
+      }
+      const devHint = import.meta.env.DEV && code ? ` (${code})` : '';
+      return { ok: false, error: `לא ניתן לעדכן כרגע מול השרת. נסו שוב.${devHint}` };
     }
   }
 

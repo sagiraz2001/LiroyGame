@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { PlayerProfile } from '../game/types';
 import { updateUsername } from '../services/profileService';
 import { GoogleGIcon } from './Icons';
@@ -23,6 +23,10 @@ export function ProfileModal({
   const [handleInput, setHandleInput] = useState(profile.username);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    setHandleInput(profile.username);
+  }, [profile.username]);
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
