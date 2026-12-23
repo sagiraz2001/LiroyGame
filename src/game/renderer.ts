@@ -81,6 +81,8 @@ export interface RenderState {
   shakeX: number;
   shakeY: number;
   turboZoom: number;
+  speedRatio: number;
+  feverActive: boolean;
   player: PlayerState;
   equippedGear: EquippedGear;
   obstacles: ObstacleEntity[];
@@ -91,6 +93,91 @@ export interface RenderState {
   seagulls: SeagullEntity[];
   buoys: SceneryBuoy[];
   isTitleDemo: boolean;
+}
+
+interface EnvTheme {
+  skyTop: string;
+  skyMid: string;
+  skyLow: string;
+  skyHorizon: string;
+  oceanTop: string;
+  oceanMid: string;
+  oceanBottom: string;
+  sunColor: string;
+  sunYFactor: number;
+  nightFactor: number; // 0 in day/sunset, 0..1 in neon night
+  sunsetFactor: number;
+  islandColorA: string;
+  islandColorB: string;
+}
+
+function lerpNum(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function lerpHex(hexA: string, hexB: string, t: number): string {
+  const a = parseInt(hexA.slice(1), 16);
+  const b = parseInt(hexB.slice(1), 16);
+  const r = Math.round(lerpNum((a >> 16) & 255, (b >> 16) & 255, t));
+  const g = Math.round(lerpNum((a >> 8) & 255, (b >> 8) & 255, t));
+  const bl = Math.round(lerpNum(a & 255, b & 255, t));
+  return `rgb(${r}, ${g}, ${bl})`;
+}
+
+function computeEnvTheme(distance: number, isTitleDemo: boolean): EnvTheme {
+  if (isTitleDemo || distance < 240) {
+    return {
+      skyTop: '#0284c7',
+      skyMid: '#38bdf8',
+      skyLow: '#bae6fd',
+      skyHorizon: '#fef9c3',
+      oceanTop: '#0ea5e9',
+      oceanMid: '#0284c7',
+      oceanBottom: '#0c4a6e',
+      sunColor: '#fef08a',
+      sunYFactor: 0.38,
+      nightFactor: 0,
+      sunsetFactor: 0,
+      islandColorA: '#22a06b',
+      islandColorB: '#15803d',
+    };
+  }
+  if (distance < 520) {
+    // Transition Day -> Golden Sunset (240..360), stay Sunset (360..520)
+    const t = Math.min(1, (distance - 240) / 120);
+    return {
+      skyTop: lerpHex('#0284c7', '#3b0764', t),
+      skyMid: lerpHex('#38bdf8', '#db2777', t),
+      skyLow: lerpHex('#bae6fd', '#fb923c', t),
+      skyHorizon: lerpHex('#fef9c3', '#fde047', t),
+      oceanTop: lerpHex('#0ea5e9', '#ea580c', t),
+      oceanMid: lerpHex('#0284c7', '#0e7490', t),
+      oceanBottom: lerpHex('#0c4a6e', '#1e1b4b', t),
+      sunColor: lerpHex('#fef08a', '#fb923c', t),
+      sunYFactor: lerpNum(0.38, 0.82, t),
+      nightFactor: 0,
+      sunsetFactor: t,
+      islandColorA: lerpHex('#22a06b', '#4c1d95', t),
+      islandColorB: lerpHex('#15803d', '#312e81', t),
+    };
+  }
+  // Transition Sunset -> Neon Night (520..660), stay Neon Night (660+)
+  const t = Math.min(1, (distance - 520) / 140);
+  return {
+    skyTop: lerpHex('#3b0764', '#020617', t),
+    skyMid: lerpHex('#db2777', '#0f172a', t),
+    skyLow: lerpHex('#fb923c', '#1e1b4b', t),
+    skyHorizon: lerpHex('#fde047', '#0891b2', t),
+    oceanTop: lerpHex('#ea580c', '#082f49', t),
+    oceanMid: lerpHex('#0e7490', '#0c4a6e', t),
+    oceanBottom: lerpHex('#1e1b4b', '#020617', t),
+    sunColor: lerpHex('#fb923c', '#e0f2fe', t),
+    sunYFactor: lerpNum(0.82, 0.34, t),
+    nightFactor: t,
+    sunsetFactor: 1 - t,
+    islandColorA: lerpHex('#4c1d95', '#0f172a', t),
+    islandColorB: lerpHex('#312e81', '#020617', t),
+  };
 }
 
 const COLLECTIBLE_GLOW: Record<RunCollectibleKind, string> = {
@@ -107,17 +194,16 @@ export function renderGame(
   assets: GameAssets,
   state: RenderState
 ): void {
-  const { width, height, time, distance, player, turboZoom } = state;
+  const { width, height, time, distance, player, turboZoom, speedRatio, feverActive } = state;
   const cameraLift = Math.min(1, player.y * 0.45);
   const proj = computeProjection(width, height, turboZoom, cameraLift);
+  const env = computeEnvTheme(distance, state.isTitleDemo);
 
-  // Subtle swaying pier deck motion for alive coastal feel
   const pierSway = state.isTitleDemo ? Math.sin(time * 1.4) * 1.5 : Math.sin(time * 2.3) * (1.2 + turboZoom * 1.6);
 
   ctx.save();
   ctx.translate(state.shakeX, state.shakeY);
 
-  // Reactive subtle zoom during Bean Jet Turbo
   if (turboZoom > 0.005) {
     const zScale = 1 + turboZoom * 0.045;
     ctx.translate(width * 0.5, height * 0.5);
@@ -125,16 +211,16 @@ export function renderGame(
     ctx.translate(-width * 0.5, -height * 0.5);
   }
 
-  // 1. Sky, Sun, Clouds, Islands, Seagulls
-  drawSkyAndHorizon(ctx, proj, state);
+  // 1. Sky, Sun/Moon, Stars, Clouds, Islands, Seagulls
+  drawSkyAndHorizon(ctx, proj, state, env);
 
   // 2. Sparkling Ocean & Water Ripples & Buoys
-  drawOceanAndWaves(ctx, proj, time, distance, state.buoys);
+  drawOceanAndWaves(ctx, proj, time, distance, state.buoys, env);
 
-  // 3. Wooden Fishing Pier Track & Posts (with subtle ocean sway)
+  // 3. Wooden Fishing Pier Track & Posts (with Neon Night lights!)
   ctx.save();
   ctx.translate(pierSway, 0);
-  drawPierDeck(ctx, proj, distance, time, player.turboTimer > 0);
+  drawPierDeck(ctx, proj, distance, time, player.turboTimer > 0, feverActive, env);
 
   // 4. Depth-sorted entities + Articulated Leroy at z=0
   type DrawItem = { z: number; draw: () => void };
@@ -185,15 +271,34 @@ export function renderGame(
   }
   ctx.restore();
 
-  // 5. Turbo speed lines around edges
-  if (player.turboTimer > 0) {
-    drawSpeedLines(ctx, width, height, time);
+  // 5. Fever Mode ("טירוף חומוס") golden/neon edge aura
+  if (feverActive) {
+    const pulse = 0.28 + Math.sin(time * 10) * 0.1;
+    const edgeGrad = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.55,
+      Math.min(width, height) * 0.34,
+      width * 0.5,
+      height * 0.55,
+      Math.max(width, height) * 0.72
+    );
+    edgeGrad.addColorStop(0, 'rgba(250, 204, 21, 0)');
+    edgeGrad.addColorStop(1, `rgba(250, 204, 21, ${pulse.toFixed(2)})`);
+    ctx.fillStyle = edgeGrad;
+    ctx.fillRect(0, 0, width, height);
   }
 
-  // 6. Particles
+  // 6. High-speed & Turbo speed lines around edges
+  if (player.turboTimer > 0 || feverActive || (!state.isTitleDemo && speedRatio > 0.55)) {
+    const intensity =
+      player.turboTimer > 0 || feverActive ? 1 : Math.min(0.6, (speedRatio - 0.55) * 1.35);
+    drawSpeedLines(ctx, width, height, time, intensity);
+  }
+
+  // 7. Particles
   drawParticles(ctx, state.particles);
 
-  // 7. Floating Hebrew callouts
+  // 8. Floating Hebrew callouts
   drawFloatingTexts(ctx, state.floatingTexts);
 
   ctx.restore();
@@ -202,53 +307,73 @@ export function renderGame(
 function drawSkyAndHorizon(
   ctx: CanvasRenderingContext2D,
   proj: Projection,
-  state: RenderState
+  state: RenderState,
+  env: EnvTheme
 ): void {
   const { width, yHorizon } = proj;
   const { time } = state;
 
   const skyGrad = ctx.createLinearGradient(0, 0, 0, yHorizon + 14);
-  skyGrad.addColorStop(0, '#0284c7');
-  skyGrad.addColorStop(0.55, '#38bdf8');
-  skyGrad.addColorStop(0.88, '#bae6fd');
-  skyGrad.addColorStop(1, '#fef9c3');
+  skyGrad.addColorStop(0, env.skyTop);
+  skyGrad.addColorStop(0.55, env.skyMid);
+  skyGrad.addColorStop(0.88, env.skyLow);
+  skyGrad.addColorStop(1, env.skyHorizon);
   ctx.fillStyle = skyGrad;
   ctx.fillRect(-30, -30, width + 60, yHorizon + 56);
 
+  // Twinkling stars in Neon Night phase
+  if (env.nightFactor > 0.08) {
+    ctx.save();
+    for (let i = 0; i < 24; i++) {
+      const sx = ((i * 97 + 31) % 100) * 0.01 * width;
+      const sy = ((i * 53 + 11) % 85) * 0.01 * yHorizon;
+      const twinkle = 0.35 + Math.abs(Math.sin(time * 2.4 + i * 1.7)) * 0.65;
+      ctx.fillStyle = `rgba(224, 242, 254, ${(env.nightFactor * twinkle).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, i % 3 === 0 ? 2.1 : 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   const sunX = width * 0.22;
-  const sunY = yHorizon * 0.38;
+  const sunY = yHorizon * env.sunYFactor;
   const sunR = Math.min(width, proj.height) * 0.085;
 
-  ctx.save();
-  ctx.translate(sunX, sunY);
-  ctx.rotate(time * 0.08);
-  ctx.fillStyle = 'rgba(254, 249, 195, 0.16)';
-  for (let i = 0; i < 10; i++) {
-    ctx.rotate((Math.PI * 2) / 10);
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(-sunR * 0.25, -sunR * 4.4);
-    ctx.lineTo(sunR * 0.25, -sunR * 4.4);
-    ctx.closePath();
-    ctx.fill();
+  if (env.nightFactor < 0.75) {
+    ctx.save();
+    ctx.globalAlpha = 1 - env.nightFactor;
+    ctx.translate(sunX, sunY);
+    ctx.rotate(time * 0.08);
+    ctx.fillStyle = 'rgba(254, 249, 195, 0.16)';
+    for (let i = 0; i < 10; i++) {
+      ctx.rotate((Math.PI * 2) / 10);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-sunR * 0.25, -sunR * 4.4);
+      ctx.lineTo(sunR * 0.25, -sunR * 4.4);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   }
-  ctx.restore();
 
   const sunGlow = ctx.createRadialGradient(sunX, sunY, sunR * 0.2, sunX, sunY, sunR * 2.5);
-  sunGlow.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
-  sunGlow.addColorStop(0.4, 'rgba(253, 224, 71, 0.4)');
+  sunGlow.addColorStop(0, env.nightFactor > 0.5 ? 'rgba(186, 230, 253, 0.85)' : 'rgba(254, 240, 138, 0.95)');
+  sunGlow.addColorStop(0.4, env.nightFactor > 0.5 ? 'rgba(34, 211, 238, 0.35)' : 'rgba(253, 224, 71, 0.4)');
   sunGlow.addColorStop(1, 'rgba(253, 224, 71, 0)');
   ctx.fillStyle = sunGlow;
   ctx.beginPath();
   ctx.arc(sunX, sunY, sunR * 2.5, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#fef08a';
+  ctx.fillStyle = env.sunColor;
   ctx.beginPath();
   ctx.arc(sunX, sunY, sunR * 0.72, 0, Math.PI * 2);
   ctx.fill();
 
-  // Parallax clouds (independent puffs — zero notch artifacts!)
+  // Parallax clouds
+  const cloudAlpha = Math.max(0.28, 0.94 - env.nightFactor * 0.62);
   for (const cl of state.clouds) {
     const cx = cl.x * width - state.player.laneX * cl.scale * 9;
     const cy = cl.y * proj.height;
@@ -256,7 +381,9 @@ function drawSkyAndHorizon(
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(s, s);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.fillStyle = env.sunsetFactor > 0.4
+      ? `rgba(254, 215, 170, ${cloudAlpha.toFixed(2)})`
+      : `rgba(255, 255, 255, ${cloudAlpha.toFixed(2)})`;
     const puffs: Array<[number, number, number, number]> = [
       [0, 0, 34, 15],
       [-20, 4, 22, 12],
@@ -268,19 +395,15 @@ function drawSkyAndHorizon(
       ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = 'rgba(186, 230, 253, 0.4)';
-    ctx.beginPath();
-    ctx.ellipse(2, 9, 30, 5.5, 0, 0, Math.PI * 2);
-    ctx.fill();
     ctx.restore();
   }
 
-  // Distant islands with tiny parallax shift
+  // Distant islands
   const islandShift = -state.player.laneX * 6;
-  drawIsland(ctx, width * 0.14 + islandShift, yHorizon + 2, width * 0.22, yHorizon * 0.22, '#22a06b');
-  drawIsland(ctx, width * 0.87 + islandShift, yHorizon + 2, width * 0.26, yHorizon * 0.26, '#15803d');
+  drawIsland(ctx, width * 0.14 + islandShift, yHorizon + 2, width * 0.22, yHorizon * 0.22, env.islandColorA);
+  drawIsland(ctx, width * 0.87 + islandShift, yHorizon + 2, width * 0.26, yHorizon * 0.26, env.islandColorB);
 
-  // Distant lighthouse
+  // Distant lighthouse (with glowing beam at night!)
   const lhX = width * 0.82 + islandShift;
   const lhY = yHorizon - yHorizon * 0.12;
   ctx.fillStyle = '#ffffff';
@@ -288,21 +411,29 @@ function drawSkyAndHorizon(
   ctx.fillStyle = '#ef4444';
   ctx.fillRect(lhX - 3, lhY - 12, 6, 4);
   ctx.fillRect(lhX - 4, lhY - 20, 8, 4);
-
-  // Seagulls
-  ctx.strokeStyle = '#0f2942';
-  ctx.lineWidth = 2;
-  ctx.lineCap = 'round';
-  for (const g of state.seagulls) {
-    const gx = g.x * width - state.player.laneX * 11 * g.scale;
-    const gy = g.y * proj.height;
-    const flap = Math.sin(time * 6.5 + g.wingPhase) * 5;
-    const gs = g.scale * 10;
+  if (env.nightFactor > 0.2) {
+    ctx.fillStyle = `rgba(254, 240, 138, ${(env.nightFactor * 0.85).toFixed(2)})`;
     ctx.beginPath();
-    ctx.moveTo(gx - gs, gy + flap);
-    ctx.quadraticCurveTo(gx - gs * 0.4, gy - 4 + flap * 0.4, gx, gy);
-    ctx.quadraticCurveTo(gx + gs * 0.4, gy - 4 + flap * 0.4, gx + gs, gy + flap);
-    ctx.stroke();
+    ctx.arc(lhX, lhY - 21, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Seagulls (fade out at deep night)
+  if (env.nightFactor < 0.8) {
+    ctx.strokeStyle = env.nightFactor > 0.4 ? 'rgba(224,242,254,0.6)' : '#0f2942';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    for (const g of state.seagulls) {
+      const gx = g.x * width - state.player.laneX * 11 * g.scale;
+      const gy = g.y * proj.height;
+      const flap = Math.sin(time * 6.5 + g.wingPhase) * 5;
+      const gs = g.scale * 10;
+      ctx.beginPath();
+      ctx.moveTo(gx - gs, gy + flap);
+      ctx.quadraticCurveTo(gx - gs * 0.4, gy - 4 + flap * 0.4, gx, gy);
+      ctx.quadraticCurveTo(gx + gs * 0.4, gy - 4 + flap * 0.4, gx + gs, gy + flap);
+      ctx.stroke();
+    }
   }
 }
 
@@ -331,18 +462,19 @@ function drawOceanAndWaves(
   proj: Projection,
   time: number,
   distance: number,
-  buoys: SceneryBuoy[]
+  buoys: SceneryBuoy[],
+  env: EnvTheme
 ): void {
   const { width, height, yHorizon } = proj;
 
   const oceanGrad = ctx.createLinearGradient(0, yHorizon, 0, height);
-  oceanGrad.addColorStop(0, '#0ea5e9');
-  oceanGrad.addColorStop(0.25, '#0284c7');
-  oceanGrad.addColorStop(1, '#0c4a6e');
+  oceanGrad.addColorStop(0, env.oceanTop);
+  oceanGrad.addColorStop(0.25, env.oceanMid);
+  oceanGrad.addColorStop(1, env.oceanBottom);
   ctx.fillStyle = oceanGrad;
   ctx.fillRect(-30, yHorizon, width + 60, height - yHorizon + 40);
 
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.fillStyle = env.nightFactor > 0.4 ? 'rgba(34, 211, 238, 0.75)' : 'rgba(255, 255, 255, 0.55)';
   ctx.fillRect(-20, yHorizon, width + 40, 2);
 
   // Perspective wave crests
@@ -352,8 +484,10 @@ function drawOceanAndWaves(
     const z = i * waveSpacing - offset + 2;
     if (z <= 0 || z > proj.zMax) continue;
     const p = project(proj, 0, z, 0);
-    const alpha = Math.min(0.45, p.t * 0.5);
-    ctx.strokeStyle = `rgba(224, 242, 254, ${alpha})`;
+    const alpha = Math.min(0.48, p.t * 0.52);
+    ctx.strokeStyle = env.nightFactor > 0.45
+      ? `rgba(34, 211, 238, ${alpha})`
+      : `rgba(224, 242, 254, ${alpha})`;
     ctx.lineWidth = Math.max(1, p.scale * 3.1);
     const crestW = 30 + p.scale * 56;
     const shimmer = Math.sin(time * 3.1 + i * 1.4) * 16 * p.scale;
@@ -371,14 +505,18 @@ function drawOceanAndWaves(
     ctx.stroke();
   }
 
-  // Soft rounded sun shimmer ovals
+  // Soft rounded sun/moon shimmer ovals
   for (let i = 0; i < 14; i++) {
     const t = i / 13;
     const sy = yHorizon + 8 + t * (height - yHorizon) * 0.44;
     const sx = width * 0.22 + Math.sin(time * 2.6 + i * 2.1) * (10 + t * 28);
     const sw = 10 + t * 28 + Math.sin(time * 5 + i) * 5;
     const sh = 2 + t * 2.2;
-    ctx.fillStyle = `rgba(254, 249, 195, ${0.42 + (1 - t) * 0.28})`;
+    ctx.fillStyle = env.nightFactor > 0.45
+      ? `rgba(34, 211, 238, ${(0.35 + (1 - t) * 0.3).toFixed(2)})`
+      : env.sunsetFactor > 0.4
+        ? `rgba(253, 186, 116, ${(0.45 + (1 - t) * 0.3).toFixed(2)})`
+        : `rgba(254, 249, 195, ${(0.42 + (1 - t) * 0.28).toFixed(2)})`;
     ctx.beginPath();
     ctx.ellipse(sx, sy, sw * 0.5, sh * 0.55, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -451,14 +589,16 @@ function drawPierDeck(
   proj: Projection,
   distance: number,
   time: number,
-  turboActive: boolean
+  turboActive: boolean,
+  feverActive: boolean,
+  env: EnvTheme
 ): void {
   const farLeft = project(proj, -1.5, proj.zMax, 0);
   const farRight = project(proj, 1.5, proj.zMax, 0);
   const nearLeft = project(proj, -1.5, -5.5, 0);
   const nearRight = project(proj, 1.5, -5.5, 0);
 
-  ctx.fillStyle = 'rgba(7, 35, 62, 0.42)';
+  ctx.fillStyle = env.nightFactor > 0.35 ? 'rgba(2, 6, 23, 0.56)' : 'rgba(7, 35, 62, 0.42)';
   ctx.beginPath();
   ctx.moveTo(farLeft.x - 10, farLeft.y);
   ctx.lineTo(farRight.x + 10, farRight.y);
@@ -468,9 +608,19 @@ function drawPierDeck(
   ctx.fill();
 
   const deckGrad = ctx.createLinearGradient(0, proj.yHorizon, 0, proj.height);
-  deckGrad.addColorStop(0, '#9a6332');
-  deckGrad.addColorStop(0.5, '#c68a51');
-  deckGrad.addColorStop(1, '#a96c35');
+  if (env.nightFactor > 0.35) {
+    deckGrad.addColorStop(0, '#33293a');
+    deckGrad.addColorStop(0.5, '#4c3a4e');
+    deckGrad.addColorStop(1, '#3b2c3d');
+  } else if (env.sunsetFactor > 0.2) {
+    deckGrad.addColorStop(0, '#854d2b');
+    deckGrad.addColorStop(0.5, '#b66f3f');
+    deckGrad.addColorStop(1, '#96582f');
+  } else {
+    deckGrad.addColorStop(0, '#9a6332');
+    deckGrad.addColorStop(0.5, '#c68a51');
+    deckGrad.addColorStop(1, '#a96c35');
+  }
   ctx.fillStyle = deckGrad;
   ctx.beginPath();
   ctx.moveTo(farLeft.x, farLeft.y);
@@ -494,7 +644,14 @@ function drawPierDeck(
     const lz1 = project(proj, -1.5, Math.min(proj.zMax, z1), 0);
     const rz1 = project(proj, 1.5, Math.min(proj.zMax, z1), 0);
 
-    const tone = i % 2 === 0 ? 'rgba(254, 215, 170, 0.16)' : 'rgba(92, 51, 20, 0.14)';
+    const tone =
+      env.nightFactor > 0.35
+        ? i % 2 === 0
+          ? 'rgba(56, 189, 248, 0.08)'
+          : 'rgba(15, 23, 42, 0.24)'
+        : i % 2 === 0
+          ? 'rgba(254, 215, 170, 0.16)'
+          : 'rgba(92, 51, 20, 0.14)';
     ctx.fillStyle = tone;
     ctx.beginPath();
     ctx.moveTo(lz1.x, lz1.y);
@@ -504,7 +661,7 @@ function drawPierDeck(
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(72, 39, 14, 0.42)';
+    ctx.strokeStyle = env.nightFactor > 0.35 ? 'rgba(15, 23, 42, 0.56)' : 'rgba(72, 39, 14, 0.42)';
     ctx.lineWidth = Math.max(1, lz0.scale * 2.2);
     ctx.beginPath();
     ctx.moveTo(lz0.x, lz0.y);
@@ -512,10 +669,10 @@ function drawPierDeck(
     ctx.stroke();
   }
 
-  if (turboActive) {
+  if (turboActive || feverActive) {
     const sheen = ctx.createLinearGradient(0, proj.yHorizon, 0, proj.height);
-    sheen.addColorStop(0, 'rgba(34, 211, 238, 0.2)');
-    sheen.addColorStop(1, 'rgba(250, 204, 21, 0.24)');
+    sheen.addColorStop(0, feverActive ? 'rgba(250, 204, 21, 0.24)' : 'rgba(34, 211, 238, 0.2)');
+    sheen.addColorStop(1, feverActive ? 'rgba(34, 211, 238, 0.26)' : 'rgba(250, 204, 21, 0.24)');
     ctx.fillStyle = sheen;
     ctx.beginPath();
     ctx.moveTo(farLeft.x, farLeft.y);
@@ -529,7 +686,13 @@ function drawPierDeck(
   for (const laneEdge of [-0.5, 0.5]) {
     const f = project(proj, laneEdge, proj.zMax, 0);
     const n = project(proj, laneEdge, -5.5, 0);
-    ctx.strokeStyle = turboActive ? 'rgba(254, 240, 138, 0.94)' : 'rgba(255, 247, 237, 0.72)';
+    ctx.strokeStyle = feverActive
+      ? 'rgba(250, 204, 21, 0.95)'
+      : turboActive
+        ? 'rgba(254, 240, 138, 0.94)'
+        : env.nightFactor > 0.35
+          ? 'rgba(34, 211, 238, 0.65)'
+          : 'rgba(255, 247, 237, 0.72)';
     ctx.lineWidth = Math.max(2, proj.trackWidthBottom * 0.014);
     ctx.setLineDash([14, 10]);
     ctx.lineDashOffset = (distance * 12) % 24;
@@ -543,14 +706,17 @@ function drawPierDeck(
   for (const side of [-1, 1] as const) {
     const f = project(proj, side * 1.5, proj.zMax, 0);
     const n = project(proj, side * 1.5, -5.5, 0);
-    ctx.strokeStyle = '#6c3c16';
+    ctx.strokeStyle = env.nightFactor > 0.35 ? '#1e293b' : '#6c3c16';
     ctx.lineWidth = Math.max(4, proj.trackWidthBottom * 0.026);
     ctx.beginPath();
     ctx.moveTo(f.x, f.y);
     ctx.lineTo(n.x, n.y);
     ctx.stroke();
 
-    ctx.strokeStyle = '#dca36d';
+    ctx.strokeStyle =
+      env.nightFactor > 0.25
+        ? `rgba(34, 211, 238, ${0.45 + env.nightFactor * 0.5})`
+        : '#dca36d';
     ctx.lineWidth = Math.max(1.5, proj.trackWidthBottom * 0.008);
     ctx.beginPath();
     ctx.moveTo(f.x, f.y - 1);
@@ -581,30 +747,45 @@ function drawPierDeck(
         const midX = (p.x + pNext.x) * 0.5;
         const midY =
           (p.y - postH * 0.72 + pNext.y - 62 * pNext.scale * 0.72) * 0.5 + (16 + ropeBounce) * s;
-        ctx.strokeStyle = '#e7d0a6';
+        ctx.strokeStyle = env.nightFactor > 0.35 ? 'rgba(56, 189, 248, 0.5)' : '#e7d0a6';
         ctx.lineWidth = Math.max(1, 5.5 * s);
         ctx.beginPath();
         ctx.moveTo(pNext.x, pNext.y - 62 * pNext.scale * 0.72);
         ctx.quadraticCurveTo(midX, midY, p.x, p.y - postH * 0.72);
         ctx.stroke();
-        ctx.strokeStyle = '#8d6e4c';
+        ctx.strokeStyle = env.nightFactor > 0.35 ? '#0284c7' : '#8d6e4c';
         ctx.lineWidth = Math.max(0.8, 1.5 * s);
         ctx.stroke();
       }
 
-      ctx.fillStyle = '#7c4a1d';
-      ctx.strokeStyle = '#3b210b';
+      ctx.fillStyle = env.nightFactor > 0.35 ? '#334155' : '#7c4a1d';
+      ctx.strokeStyle = env.nightFactor > 0.35 ? '#0f172a' : '#3b210b';
       ctx.lineWidth = Math.max(1, 2.2 * s);
       ctx.beginPath();
       ctx.roundRect(p.x - postW / 2, p.y - postH, postW, postH + 8 * s, 4 * s);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#b4743f';
+      ctx.fillStyle = env.nightFactor > 0.35 ? '#475569' : '#b4743f';
       ctx.fillRect(p.x - postW * 0.25, p.y - postH + 4 * s, postW * 0.28, postH - 4 * s);
 
-      ctx.fillStyle = '#e7d0a6';
+      ctx.fillStyle = env.nightFactor > 0.35 ? '#22d3ee' : '#e7d0a6';
       ctx.fillRect(p.x - postW * 0.55, p.y - postH * 0.76, postW * 1.1, 7 * s);
+
+      if (env.nightFactor > 0.2) {
+        const lampGlow = 0.45 + 0.35 * Math.sin(time * 5 + i);
+        const lampColor = i % 2 === 0 ? `rgba(34, 211, 238, ${lampGlow * env.nightFactor})` : `rgba(250, 204, 21, ${lampGlow * env.nightFactor})`;
+        ctx.save();
+        ctx.fillStyle = lampColor;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - postH - 3 * s, 11 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = i % 2 === 0 ? '#67e8f9' : '#fef08a';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - postH - 3 * s, 4 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
   }
 }
@@ -1077,15 +1258,16 @@ function drawSpeedLines(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  time: number
+  time: number,
+  intensity = 1
 ): void {
   ctx.save();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
-  ctx.lineWidth = 3;
+  ctx.strokeStyle = `rgba(224, 242, 254, ${(0.38 * intensity).toFixed(2)})`;
+  ctx.lineWidth = 2.6 + intensity * 0.8;
   ctx.lineCap = 'round';
   for (let i = 0; i < 14; i++) {
     const side = i % 2 === 0 ? 0 : 1;
-    const progress = (time * 4.8 + i * 0.31) % 1;
+    const progress = (time * (3.8 + intensity * 1.4) + i * 0.31) % 1;
     const x = side === 0 ? width * (0.04 + progress * 0.14) : width * (0.96 - progress * 0.14);
     const y = height * ((i * 0.17 + progress * 0.6) % 1);
     const len = 45 + (i % 3) * 28;

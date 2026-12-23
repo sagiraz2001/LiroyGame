@@ -2,7 +2,7 @@ import { updateLeroyAnimation } from './animation';
 import { GameAssets, getAssetsSummary } from './assets';
 import { SoundEngine } from './audio';
 import { computeProjection, project, renderGame } from './renderer';
-import { EquippedGear } from './shopCatalog';
+import { EquippedGear, MusicTrackId, UpgradeLevels } from './shopCatalog';
 import { computeBaseSpeed, getDifficultyPhase, Spawner } from './spawner';
 import {
   CloudEntity,
@@ -112,11 +112,16 @@ export class GameEngine {
   private bestDistance = 0;
   private isNewHighScore = false;
   private equippedGear: EquippedGear = {};
+  private upgrades: UpgradeLevels = {};
 
   private comboCount = 0;
   private comboTimer = 0;
   private maxCombo = 0;
   private obstaclesSmashed = 0;
+  private obstaclesJumped = 0;
+  private feverProgress = 0;
+  private feverTimer = 0;
+  private feverDuration = 5.0;
   private counts: Record<CollectibleKind, number> = createInitialCounts();
 
   private player: PlayerState = createInitialPlayer();
@@ -197,11 +202,17 @@ export class GameEngine {
     bestDistance: number;
     coinsBalance: number;
     equipped: EquippedGear;
+    upgrades?: UpgradeLevels;
   }): void {
     this.highScore = Math.max(0, data.highScore);
     this.bestDistance = Math.max(0, data.bestDistance);
     this.walletCoins = Math.max(0, data.coinsBalance);
     this.equippedGear = { ...data.equipped };
+    if (data.upgrades) {
+      this.upgrades = { ...data.upgrades };
+    }
+    const track = (this.equippedGear.music as MusicTrackId | undefined) ?? 'track_hummus_groove';
+    this.sound.setActiveTrack(track);
     this.exposeDebugHandle();
     this.emitHud(true);
   }
@@ -233,6 +244,7 @@ export class GameEngine {
   }
 
   public destroy(): void {
+    this.sound.stopMusic();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -258,6 +270,9 @@ export class GameEngine {
     this.comboTimer = 0;
     this.maxCombo = 0;
     this.obstaclesSmashed = 0;
+    this.obstaclesJumped = 0;
+    this.feverProgress = 0;
+    this.feverTimer = 0;
     this.counts = createInitialCounts();
     this.turboZoom = 0;
     this.shakeMagnitude = 0;
@@ -267,17 +282,22 @@ export class GameEngine {
     this.bufferedActionTimer = 0;
     this.spawner.seedOpening(this.collectibles);
     this.phase = 'playing';
+    this.sound.setTempoScale(1.0);
+    this.sound.startMusic();
     this.exposeDebugHandle();
     this.emitHud(true);
   }
 
   public goToStart(): void {
     this.phase = 'start';
+    this.sound.stopMusic();
     this.obstacles = [];
     this.collectibles = [];
     this.particles = [];
     this.floatingTexts = [];
     this.player = createInitialPlayer();
+    this.feverProgress = 0;
+    this.feverTimer = 0;
     this.turboZoom = 0;
     this.shakeMagnitude = 0;
     this.shakeX = 0;
@@ -289,11 +309,13 @@ export class GameEngine {
   public togglePause(): void {
     if (this.phase === 'playing') {
       this.phase = 'paused';
+      this.sound.stopMusic();
       this.emitHud(true);
     } else if (this.phase === 'paused') {
       this.sound.unlock();
       this.lastTimestamp = performance.now();
       this.phase = 'playing';
+      this.sound.startMusic();
       this.emitHud(true);
     }
   }
@@ -301,6 +323,7 @@ export class GameEngine {
   public pauseIfPlaying(): void {
     if (this.phase === 'playing') {
       this.phase = 'paused';
+      this.sound.stopMusic();
       this.emitHud(true);
     }
   }
@@ -309,6 +332,12 @@ export class GameEngine {
     const muted = this.sound.toggleMute();
     this.emitHud(true);
     return muted;
+  }
+
+  public toggleMusicMute(): boolean {
+    const musicMuted = this.sound.toggleMusicMute();
+    this.emitHud(true);
+    return musicMuted;
   }
 
   public handleAction(action: InputAction): void {
@@ -383,13 +412,19 @@ export class GameEngine {
     return false;
   }
 
+  private getUpgradeMultiplier(): number {
+    return 1 + (this.upgrades.upg_multiplier ?? 0) * 0.15;
+  }
+
   private getCurrentScore(): number {
-    return Math.floor(this.distance) + this.bonusScore;
+    return Math.floor(this.distance * this.getUpgradeMultiplier()) + this.bonusScore;
   }
 
   private getEffectiveSpeed(): number {
     const base = computeBaseSpeed(this.distance, this.runTime);
-    return this.player.turboTimer > 0 ? base * 1.78 : base;
+    if (this.player.turboTimer > 0) return base * 1.78;
+    if (this.feverTimer > 0) return base * 1.52;
+    return base;
   }
 
   private update(dt: number): void {
@@ -445,9 +480,14 @@ export class GameEngine {
     this.runTime += dt;
     const baseSpeed = computeBaseSpeed(this.distance, this.runTime);
     const turboActive = this.player.turboTimer > 0;
-    const speed = turboActive ? baseSpeed * 1.78 : baseSpeed;
+    const feverActive = this.feverTimer > 0;
+    const speed = turboActive ? baseSpeed * 1.78 : feverActive ? baseSpeed * 1.52 : baseSpeed;
     const deltaDist = speed * dt;
     this.distance += deltaDist;
+
+    // Dynamic music tempo subtly rises with speed & surges in Turbo/Fever
+    const speedRatio = Math.max(0, Math.min(1, (baseSpeed - 17.5) / (52 - 17.5)));
+    this.sound.setTempoScale(1 + speedRatio * 0.16 + (turboActive ? 0.08 : feverActive ? 0.06 : 0));
 
     // 100m Coin Milestones!
     if (this.distance >= this.nextMilestone) {
@@ -479,6 +519,15 @@ export class GameEngine {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) {
         this.comboCount = 0;
+      }
+    } else if (this.feverTimer <= 0 && this.feverProgress > 0) {
+      this.feverProgress = Math.max(0, this.feverProgress - dt * 0.04);
+    }
+
+    if (this.feverTimer > 0) {
+      this.feverTimer = Math.max(0, this.feverTimer - dt);
+      if (this.feverTimer <= 0) {
+        this.feverProgress = 0;
       }
     }
 
@@ -575,16 +624,29 @@ export class GameEngine {
 
     const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
 
-    // Collectibles & Coins
+    // Collectibles & Coins (with Turbo Magnet + permanent Shop Magnet Upgrade!)
+    const magnetLvl = this.upgrades.upg_magnet ?? 0;
+    const passiveMagnetZ = magnetLvl > 0 ? 9 + magnetLvl * 3.8 : 0;
+
     for (const c of this.collectibles) {
       if (c.collected) continue;
       c.z -= deltaDist;
 
-      if (this.player.turboTimer > 0 && c.kind !== 'beans' && c.z < 38 && c.z > -2) {
+      const turboPull = this.player.turboTimer > 0 && c.kind !== 'beans' && c.z < 38 && c.z > -2;
+      const upgradePull =
+        magnetLvl > 0 &&
+        (c.kind === 'coin' || c.kind === 'banana') &&
+        c.z < passiveMagnetZ &&
+        c.z > -1.5 &&
+        Math.abs(c.laneX - this.player.laneX) <= 1.25;
+
+      if (turboPull || upgradePull) {
         c.magnetized = true;
-        c.laneX += (this.player.laneX - c.laneX) * Math.min(1, dt * 15);
+        c.laneX += (this.player.laneX - c.laneX) * Math.min(1, dt * (turboPull ? 15 : 10 + magnetLvl * 1.5));
         c.yWorld += (this.player.y + 0.28 - c.yWorld) * Math.min(1, dt * 12);
-        c.z -= deltaDist * 0.58;
+        if (turboPull) {
+          c.z -= deltaDist * 0.58;
+        }
       } else if (c.magnetized) {
         c.laneX += (this.player.laneX - c.laneX) * Math.min(1, dt * 15);
       }
@@ -602,10 +664,14 @@ export class GameEngine {
 
     // Player-friendly forgiving obstacle collision windows
     for (const o of this.obstacles) {
+      const prevZ = o.z;
       o.z -= deltaDist;
       if (o.smashed) {
         o.smashTime += dt;
         continue;
+      }
+      if (prevZ >= -0.9 && o.z < -0.9 && o.kind === 'low' && this.player.y > 0.22) {
+        this.obstaclesJumped++;
       }
       if (o.z <= 1.05 && o.z >= -0.85 && Math.abs(o.lane - this.player.laneX) < 0.41) {
         if (this.player.invulnTimer > 0) {
@@ -660,8 +726,22 @@ export class GameEngine {
     if (this.comboCount > this.maxCombo) {
       this.maxCombo = this.comboCount;
     }
-    const mult = computeMultiplier(this.comboCount);
+    const feverMult = this.feverTimer > 0 ? 3 : 1;
+    const mult = computeMultiplier(this.comboCount) * feverMult;
     const pos = project(proj, c.laneX, Math.max(0, c.z), c.yWorld + 0.35);
+
+    if (this.feverTimer <= 0) {
+      const feverGain =
+        c.kind === 'fish' || c.kind === 'beans' || c.kind === 'hummus'
+          ? 0.14
+          : c.kind === 'eggplant'
+            ? 0.1
+            : 0.06;
+      this.feverProgress = Math.min(1, this.feverProgress + feverGain);
+      if (this.feverProgress >= 1) {
+        this.activateFever(pos.x, pos.y);
+      }
+    }
 
     if (c.kind === 'coin') {
       const gained = this.player.turboTimer > 0 ? 2 : 1;
@@ -765,10 +845,22 @@ export class GameEngine {
     this.emitHud(true);
   }
 
+  private activateFever(fxX: number, fxY: number): void {
+    this.feverDuration = 5.0 + (this.upgrades.upg_turbo ?? 0) * 0.5;
+    this.feverTimer = this.feverDuration;
+    this.feverProgress = 1;
+    this.shakeMagnitude = Math.max(this.shakeMagnitude, 10);
+    this.sound.playFever();
+    this.addFloatingText('🔥 טירוף חומוס! x3', fxX, fxY - 34, '#fef08a', '#78350f', 1.38);
+    this.spawnBurst(fxX, fxY, 26, ['#facc15', '#22d3ee', '#fde047', '#ffffff'], 'star');
+    this.spawnCelebrationEffect(fxX, fxY);
+  }
+
   private activateTurbo(): void {
+    const turboDur = TURBO_DURATION + (this.upgrades.upg_turbo ?? 0) * 0.7;
     this.player.turboCharge = 0;
-    this.player.turboTimer = TURBO_DURATION;
-    this.player.turboDuration = TURBO_DURATION;
+    this.player.turboTimer = turboDur;
+    this.player.turboDuration = turboDur;
     this.shakeMagnitude = Math.max(this.shakeMagnitude, 11);
     this.sound.playTurboStart();
     const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
@@ -781,14 +873,14 @@ export class GameEngine {
   private handleObstacleImpact(o: ObstacleEntity, proj: ReturnType<typeof computeProjection>): void {
     const pos = project(proj, o.lane, Math.max(0, o.z), 0.35);
 
-    if (this.player.turboTimer > 0) {
+    if (this.player.turboTimer > 0 || this.feverTimer > 0) {
       o.smashed = true;
       o.smashTime = 0;
       o.smashVx = (Math.random() < 0.5 ? -1 : 1) * (240 + Math.random() * 140);
       o.smashVy = -320 - Math.random() * 120;
       o.smashRot = (Math.random() < 0.5 ? -1 : 1) * 7.5;
       this.obstaclesSmashed++;
-      const pts = 20 * computeMultiplier(this.comboCount);
+      const pts = Math.round(20 * computeMultiplier(this.comboCount) * this.getUpgradeMultiplier());
       this.bonusScore += pts;
       this.shakeMagnitude = Math.max(this.shakeMagnitude, 8);
       this.sound.playTurboSmash();
@@ -798,14 +890,16 @@ export class GameEngine {
     }
 
     if (this.player.hasShield) {
+      const shieldLvl = this.upgrades.upg_shield ?? 0;
       o.smashed = true;
       o.smashTime = 0;
       o.smashVx = (o.lane <= this.player.laneX ? -1 : 1) * 260;
       o.smashVy = -340;
       o.smashRot = 6.5;
       this.obstaclesSmashed++;
+      this.bonusScore += shieldLvl * 25;
       this.player.hasShield = false;
-      this.player.invulnTimer = 1.05;
+      this.player.invulnTimer = 1.0 + shieldLvl * 0.35;
       this.player.hitTimer = 0.25;
       this.shakeMagnitude = Math.max(this.shakeMagnitude, 14);
       this.sound.playShieldBreak();
@@ -821,6 +915,7 @@ export class GameEngine {
 
   private triggerGameOver(fxX: number, fxY: number): void {
     this.phase = 'gameover';
+    this.sound.stopMusic();
     this.shakeMagnitude = 18;
     this.player.hitTimer = 0.4;
     this.player.crashProgress = 0.01;
@@ -876,18 +971,18 @@ export class GameEngine {
   private spawnCosmeticTrailParticle(trailId: string): void {
     const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
     const p = project(proj, this.player.laneX, 0, this.player.y + 0.08);
-    let palette = ['#38bdf8', '#bae6fd', '#ffffff'];
-    let shape: Particle['shape'] = 'bubble';
+    let palette = ['#facc15', '#fef3c7', '#d97706'];
+    let shape: Particle['shape'] = 'circle';
 
-    if (trailId === 'trail_hummus') {
-      palette = ['#fef08a', '#f59e0b', '#fef3c7'];
-      shape = 'circle';
-    } else if (trailId === 'trail_chili') {
-      palette = ['#ef4444', '#f97316', '#fde047'];
-      shape = 'drop';
-    } else if (trailId === 'trail_rainbow') {
-      palette = ['#ec4899', '#a855f7', '#38bdf8', '#22c55e', '#facc15'];
+    if (trailId === 'trail_banana') {
+      palette = ['#fef08a', '#facc15', '#eab308'];
       shape = 'star';
+    } else if (trailId === 'trail_cyber') {
+      palette = ['#22d3ee', '#38bdf8', '#a5f3fc'];
+      shape = 'rect';
+    } else if (trailId === 'trail_eggplant') {
+      palette = ['#a855f7', '#ec4899', '#f97316'];
+      shape = 'drop';
     }
 
     this.particles.push({
@@ -899,7 +994,7 @@ export class GameEngine {
       color: palette[Math.floor(Math.random() * palette.length)],
       life: 0.42 + Math.random() * 0.22,
       maxLife: 0.64,
-      gravity: trailId === 'trail_chili' ? -90 : 40,
+      gravity: trailId === 'trail_eggplant' ? -90 : 40,
       shape,
       rotation: Math.random() * Math.PI * 2,
       vRot: (Math.random() - 0.5) * 6,
@@ -1016,6 +1111,8 @@ export class GameEngine {
   }
 
   private render(): void {
+    const baseSpeed = computeBaseSpeed(this.distance, this.runTime);
+    const speedRatio = Math.max(0, Math.min(1, (baseSpeed - 17.5) / (52 - 17.5)));
     renderGame(this.ctx, this.assets, {
       time: this.time,
       distance: this.distance,
@@ -1024,6 +1121,8 @@ export class GameEngine {
       shakeX: this.shakeX,
       shakeY: this.shakeY,
       turboZoom: this.turboZoom,
+      speedRatio,
+      feverActive: this.feverTimer > 0,
       player: this.player,
       equippedGear: this.equippedGear,
       obstacles: this.obstacles,
@@ -1048,6 +1147,7 @@ export class GameEngine {
       totalCoins: this.walletCoins + (this.phase === 'playing' ? this.coinsEarned : 0),
       maxCombo: this.maxCombo,
       obstaclesSmashed: this.obstaclesSmashed,
+      obstaclesJumped: this.obstaclesJumped,
       counts: { ...this.counts },
     };
   }
@@ -1057,13 +1157,18 @@ export class GameEngine {
     const distance = Math.floor(this.distance);
     const speedMetersPerSec = Math.round(this.getEffectiveSpeed());
     const difficultyPhase = getDifficultyPhase(this.distance, this.runTime);
-    const multiplier = computeMultiplier(this.comboCount);
+    const multiplier = computeMultiplier(this.comboCount) * (this.feverTimer > 0 ? 3 : 1);
     const turboActive = this.player.turboTimer > 0;
     const turboRatio = turboActive ? Math.max(0, this.player.turboTimer / this.player.turboDuration) : 0;
+    const feverActive = this.feverTimer > 0;
+    const feverRemainingRatio = feverActive ? Math.max(0, this.feverTimer / this.feverDuration) : 0;
     const muted = this.sound.isMuted();
+    const musicMuted = this.sound.isMusicMuted();
+    const activeTrack = (this.equippedGear.music as MusicTrackId | undefined) ?? 'track_hummus_groove';
+    const magnetLevel = this.upgrades.upg_magnet ?? 0;
     const totalCoins = this.walletCoins + (this.phase === 'playing' ? this.coinsEarned : 0);
 
-    const sig = `${this.phase}|${score}|${distance}|${this.highScore}|${this.coinsEarned}|${totalCoins}|${speedMetersPerSec}|${difficultyPhase}|${this.comboCount}|${multiplier}|${this.player.hasShield}|${this.player.turboCharge}|${turboActive}|${turboRatio.toFixed(2)}|${muted}`;
+    const sig = `${this.phase}|${score}|${distance}|${this.highScore}|${this.coinsEarned}|${totalCoins}|${speedMetersPerSec}|${difficultyPhase}|${this.comboCount}|${multiplier}|${this.player.hasShield}|${this.player.invulnTimer.toFixed(1)}|${magnetLevel}|${this.player.turboCharge}|${turboActive}|${turboRatio.toFixed(2)}|${this.feverProgress.toFixed(2)}|${feverActive}|${feverRemainingRatio.toFixed(2)}|${muted}|${musicMuted}|${activeTrack}`;
     if (!force && sig === this.lastHudSignature) return;
     this.lastHudSignature = sig;
 
@@ -1079,10 +1184,17 @@ export class GameEngine {
       comboCount: this.comboCount,
       multiplier,
       hasShield: this.player.hasShield,
+      invulnRemaining: this.player.invulnTimer,
+      magnetLevel,
       turboCharge: this.player.turboCharge,
       turboActive,
       turboRemainingRatio: turboRatio,
+      feverProgress: this.feverProgress,
+      feverActive,
+      feverRemainingRatio,
       muted,
+      musicMuted,
+      activeTrack,
       stats: this.buildStats(),
     });
   }
@@ -1125,6 +1237,12 @@ export class GameEngine {
       },
       get equipped() {
         return { ...engine.equippedGear };
+      },
+      get upgrades() {
+        return { ...engine.upgrades };
+      },
+      get musicMuted() {
+        return engine.sound.isMusicMuted();
       },
       get player() {
         return {

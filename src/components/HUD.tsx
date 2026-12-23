@@ -1,5 +1,5 @@
 import { HudSnapshot } from '../game/types';
-import { PauseIcon, SoundOffIcon, SoundOnIcon } from './Icons';
+import { MusicOffIcon, MusicOnIcon, PauseIcon, SoundOffIcon, SoundOnIcon } from './Icons';
 
 interface HUDProps {
   hud: HudSnapshot;
@@ -8,6 +8,7 @@ interface HUDProps {
   coinDataUrl: string;
   onPause: () => void;
   onToggleMute: () => void;
+  onToggleMusicMute: () => void;
 }
 
 export function HUD({
@@ -17,6 +18,7 @@ export function HUD({
   coinDataUrl,
   onPause,
   onToggleMute,
+  onToggleMusicMute,
 }: HUDProps) {
   return (
     <div className="hud-layer" role="region" aria-label="נתוני משחק">
@@ -49,7 +51,14 @@ export function HUD({
             {hud.hasShield && (
               <div className="shield-badge" id="hud-shield">
                 <img src={hummusIconUrl} alt="" draggable={false} />
-                <span>מגן ניגוב פעיל</span>
+                <span>מגן ניגוב</span>
+              </div>
+            )}
+
+            {!hud.hasShield && hud.invulnRemaining > 0.1 && (
+              <div className="invuln-badge" id="hud-invuln">
+                <span>⚡</span>
+                <span>חסינות {hud.invulnRemaining.toFixed(1)}ש׳</span>
               </div>
             )}
           </div>
@@ -58,11 +67,22 @@ export function HUD({
         <div className="hud-actions">
           <button
             type="button"
+            id="hud-music-btn"
+            className={`icon-btn ${hud.musicMuted ? 'muted' : ''}`}
+            onClick={onToggleMusicMute}
+            aria-label={hud.musicMuted ? 'הפעל מוזיקה' : 'השתק מוזיקה'}
+            title={hud.musicMuted ? 'הפעל מוזיקה' : 'השתק מוזיקה'}
+          >
+            {hud.musicMuted ? <MusicOffIcon /> : <MusicOnIcon />}
+          </button>
+
+          <button
+            type="button"
             id="hud-mute-btn"
-            className="icon-btn"
+            className={`icon-btn ${hud.muted ? 'muted' : ''}`}
             onClick={onToggleMute}
-            aria-label={hud.muted ? 'הפעל צליל' : 'השתק צליל'}
-            title={hud.muted ? 'הפעל צליל' : 'השתק צליל'}
+            aria-label={hud.muted ? 'הפעל אפקטים' : 'השתק אפקטים'}
+            title={hud.muted ? 'הפעל אפקטים' : 'השתק אפקטים'}
           >
             {hud.muted ? <SoundOffIcon /> : <SoundOnIcon />}
           </button>
@@ -81,35 +101,60 @@ export function HUD({
       </div>
 
       <div className="hud-bottom">
-        <div
-          className={`turbo-meter ${hud.turboActive ? 'active' : ''}`}
-          id="hud-turbo-meter"
-          aria-label="מד טורבו שעועית"
-        >
-          <div className="turbo-header">
-            <span className="turbo-title">
-              <img src={beansIconUrl} alt="" draggable={false} />
-              <span>{hud.turboActive ? 'טורבו שעועית! 💨' : 'טורבו שעועית'}</span>
-            </span>
-            <span>{hud.turboActive ? 'מגנט פעיל!' : `${hud.turboCharge}/3`}</span>
-          </div>
-
-          {hud.turboActive ? (
-            <div className="turbo-countdown-track">
+        <div className="hud-meters-stack">
+          <div
+            className={`fever-meter ${hud.feverActive ? 'active' : ''}`}
+            id="hud-fever-meter"
+            aria-label="מד טירוף חומוס"
+          >
+            <div className="fever-header">
+              <span>{hud.feverActive ? '🔥 טירוף חומוס! x3 ניקוד!' : '🔥 טירוף חומוס'}</span>
+              <span>
+                {hud.feverActive
+                  ? 'ניגוב אוטומטי!'
+                  : `${Math.round(hud.feverProgress * 100)}%`}
+              </span>
+            </div>
+            <div className="fever-track">
               <div
-                className="turbo-countdown-fill"
-                style={{ width: `${Math.round(hud.turboRemainingRatio * 100)}%` }}
+                className="fever-fill"
+                style={{
+                  width: `${
+                    (hud.feverActive ? hud.feverRemainingRatio : hud.feverProgress) * 100
+                  }%`,
+                }}
               />
             </div>
-          ) : (
-            <div className="turbo-segments">
-              {[0, 1, 2].map((idx) => (
-                <div key={idx} className="turbo-seg">
-                  <div className={`turbo-seg-fill ${hud.turboCharge > idx ? 'filled' : ''}`} />
-                </div>
-              ))}
+          </div>
+
+          <div
+            className={`turbo-meter ${hud.turboActive ? 'active' : ''}`}
+            id="hud-turbo-meter"
+            aria-label="מד טורבו שעועית"
+          >
+            <div className="turbo-header">
+              <span className="turbo-title">
+                <img src={beansIconUrl} alt="" draggable={false} />
+                <span>{hud.turboActive ? 'טורבו שעועית! 💨' : 'טורבו שעועית'}</span>
+              </span>
+              <span>{hud.turboActive ? 'מגנט על!' : `${hud.turboCharge}/3`}</span>
             </div>
-          )}
+
+            {hud.turboActive ? (
+              <div className="turbo-countdown-track">
+                <div
+                  className="turbo-countdown-fill"
+                  style={{ width: `${Math.max(4, hud.turboRemainingRatio * 100)}%` }}
+                />
+              </div>
+            ) : (
+              <div className="turbo-segments">
+                {[0, 1, 2].map((idx) => (
+                  <div key={idx} className={`turbo-seg ${hud.turboCharge > idx ? 'filled' : ''}`} />
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

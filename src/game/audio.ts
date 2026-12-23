@@ -1,4 +1,7 @@
+import { MusicTrackId } from './shopCatalog';
+
 const MUTE_KEY = 'liroy_run_muted';
+const MUSIC_MUTE_KEY = 'liroy_run_music_muted';
 
 type AudioCtxConstructor = typeof AudioContext;
 
@@ -11,26 +14,125 @@ function getAudioContextConstructor(): AudioCtxConstructor | null {
   return w.AudioContext ?? w.webkitAudioContext ?? null;
 }
 
+interface TrackPattern {
+  bpm: number;
+  bassWave: OscillatorType;
+  leadWave: OscillatorType;
+  bassNotes: readonly number[]; // 16-step MIDI note or 0 for rest
+  leadNotes: readonly number[]; // 16-step MIDI note or 0 for rest
+  kickSteps: readonly number[]; // 16 steps: 1 or 0
+  hatSteps: readonly number[];
+  snareSteps: readonly number[];
+  leadGain: number;
+  bassGain: number;
+}
+
+function midiToFreq(midi: number): number {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+const TRACK_PATTERNS: Record<MusicTrackId, TrackPattern> = {
+  // Default free track: Fun upbeat "חומוס, בננות, חציל ושעועית" coastal groove!
+  track_hummus_groove: {
+    bpm: 124,
+    bassWave: 'triangle',
+    leadWave: 'sine',
+    // C major / Mixolydian cheerful bounce
+    bassNotes: [48, 0, 48, 55, 53, 0, 55, 0, 48, 0, 52, 55, 57, 0, 55, 52],
+    leadNotes: [72, 0, 76, 79, 0, 76, 74, 72, 77, 0, 76, 74, 79, 0, 84, 0],
+    kickSteps: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0],
+    snareSteps: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1],
+    hatSteps: [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0],
+    leadGain: 0.055,
+    bassGain: 0.09,
+  },
+  // Psytrance: Rolling 16th-note rolling bass + acid arps at 138 BPM
+  track_psytrance: {
+    bpm: 138,
+    bassWave: 'sawtooth',
+    leadWave: 'sawtooth',
+    bassNotes: [45, 45, 45, 45, 45, 45, 45, 45, 48, 48, 48, 48, 43, 43, 43, 43],
+    leadNotes: [69, 0, 72, 76, 0, 81, 76, 0, 72, 76, 0, 84, 81, 76, 72, 0],
+    kickSteps: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+    snareSteps: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+    hatSteps: [0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1],
+    leadGain: 0.04,
+    bassGain: 0.065,
+  },
+  // Leroy King of Hummus: Punchy EDM / Electro House
+  track_hummus_king: {
+    bpm: 128,
+    bassWave: 'sawtooth',
+    leadWave: 'square',
+    bassNotes: [43, 0, 55, 0, 43, 0, 55, 46, 48, 0, 60, 0, 46, 0, 58, 0],
+    leadNotes: [67, 70, 0, 74, 0, 79, 0, 74, 72, 0, 75, 79, 0, 74, 70, 0],
+    kickSteps: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+    snareSteps: [0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0],
+    hatSteps: [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1],
+    leadGain: 0.036,
+    bassGain: 0.072,
+  },
+  // Cyber Eggplant: Retro-futuristic Synthwave
+  track_cyber_eggplant: {
+    bpm: 118,
+    bassWave: 'sawtooth',
+    leadWave: 'triangle',
+    bassNotes: [40, 40, 52, 40, 40, 40, 52, 40, 43, 43, 55, 43, 45, 45, 57, 45],
+    leadNotes: [76, 0, 79, 0, 83, 0, 79, 76, 74, 0, 79, 0, 76, 0, 0, 0],
+    kickSteps: [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0],
+    snareSteps: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+    hatSteps: [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1],
+    leadGain: 0.055,
+    bassGain: 0.068,
+  },
+  // Disco Beans: Funky octave bass & bright disco stabs
+  track_disco_beans: {
+    bpm: 122,
+    bassWave: 'triangle',
+    leadWave: 'square',
+    bassNotes: [45, 57, 0, 45, 57, 0, 48, 60, 50, 62, 0, 50, 43, 55, 45, 57],
+    leadNotes: [69, 0, 72, 0, 76, 0, 0, 79, 77, 0, 76, 0, 72, 74, 76, 0],
+    kickSteps: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+    snareSteps: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+    hatSteps: [0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1],
+    leadGain: 0.035,
+    bassGain: 0.095,
+  },
+};
+
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted: boolean;
+  private musicMuted: boolean;
   private unlocked = false;
 
+  // Procedural music sequencer state
+  private activeTrackId: MusicTrackId = 'track_hummus_groove';
+  private musicPlaying = false;
+  private previewingTrackId: MusicTrackId | null = null;
+  private tempoScale = 1.0;
+  private schedulerId: number | null = null;
+  private nextNoteTime = 0;
+  private currentStep = 0;
+  private customAudioEl: HTMLAudioElement | null = null;
+  private customAudioUrl: string | null = null;
+
   constructor() {
-    this.muted = this.readMutedPref();
+    this.muted = this.readBoolPref(MUTE_KEY);
+    this.musicMuted = this.readBoolPref(MUSIC_MUTE_KEY);
   }
 
-  private readMutedPref(): boolean {
+  private readBoolPref(key: string): boolean {
     try {
-      return localStorage.getItem(MUTE_KEY) === '1';
+      return localStorage.getItem(key) === '1';
     } catch {
       return false;
     }
   }
 
-  private saveMutedPref(): void {
+  private saveBoolPref(key: string, val: boolean): void {
     try {
-      localStorage.setItem(MUTE_KEY, this.muted ? '1' : '0');
+      localStorage.setItem(key, val ? '1' : '0');
     } catch {
       // ignore storage errors in private mode
     }
@@ -40,18 +142,72 @@ export class SoundEngine {
     return this.muted;
   }
 
+  public isMusicMuted(): boolean {
+    return this.musicMuted;
+  }
+
   public setMuted(muted: boolean): void {
     this.muted = muted;
-    this.saveMutedPref();
+    this.saveBoolPref(MUTE_KEY, muted);
   }
 
   public toggleMute(): boolean {
     this.muted = !this.muted;
-    this.saveMutedPref();
+    this.saveBoolPref(MUTE_KEY, this.muted);
     if (!this.muted) {
       this.unlock();
     }
     return this.muted;
+  }
+
+  public toggleMusicMute(): boolean {
+    this.musicMuted = !this.musicMuted;
+    this.saveBoolPref(MUSIC_MUTE_KEY, this.musicMuted);
+    if (this.musicMuted) {
+      this.pauseCustomAudio();
+    } else {
+      this.unlock();
+      if (this.musicPlaying) {
+        this.resumeCustomAudio();
+      }
+    }
+    return this.musicMuted;
+  }
+
+  private customTrackMap: Partial<Record<MusicTrackId, string>> = {};
+  private manifestLoaded = false;
+
+  public async loadCustomAudioManifest(): Promise<void> {
+    if (this.manifestLoaded || typeof fetch === 'undefined') return;
+    this.manifestLoaded = true;
+    try {
+      const res = await fetch('/audio/manifest.json');
+      if (!res.ok) return;
+      const data = (await res.json()) as Record<string, string>;
+      for (const [key, val] of Object.entries(data)) {
+        if (typeof val === 'string' && val.trim()) {
+          this.customTrackMap[key as MusicTrackId] = val.startsWith('/') ? val : `/audio/${val}`;
+        }
+      }
+      if (this.customTrackMap[this.activeTrackId]) {
+        this.customAudioUrl = this.customTrackMap[this.activeTrackId] ?? null;
+      }
+    } catch {
+      // Fallback seamlessly to procedural Web Audio music
+    }
+  }
+
+  public setActiveTrack(trackId: MusicTrackId, customMp3Url?: string): void {
+    this.activeTrackId = trackId;
+    this.customAudioUrl = customMp3Url ?? this.customTrackMap[trackId] ?? null;
+    if (this.customAudioEl) {
+      this.customAudioEl.pause();
+      this.customAudioEl = null;
+    }
+  }
+
+  public setTempoScale(scale: number): void {
+    this.tempoScale = Math.max(0.95, Math.min(1.3, scale));
   }
 
   public unlock(): void {
@@ -77,8 +233,155 @@ export class SoundEngine {
     }
   }
 
-  private getReadyContext(): AudioContext | null {
-    if (this.muted) return null;
+  /* ============ Music Sequencer ============ */
+
+  public startMusic(): void {
+    this.unlock();
+    this.musicPlaying = true;
+    this.previewingTrackId = null;
+
+    if (this.customAudioUrl && !this.musicMuted) {
+      this.playCustomAudio(this.customAudioUrl);
+      return;
+    }
+
+    this.ensureSchedulerRunning();
+  }
+
+  public stopMusic(): void {
+    this.musicPlaying = false;
+    this.pauseCustomAudio();
+    if (!this.previewingTrackId) {
+      this.stopScheduler();
+    }
+  }
+
+  public previewTrack(trackId: MusicTrackId): void {
+    this.unlock();
+    this.previewingTrackId = trackId;
+    this.currentStep = 0;
+    if (this.ctx) {
+      this.nextNoteTime = this.ctx.currentTime + 0.04;
+    }
+    this.ensureSchedulerRunning();
+  }
+
+  public stopPreview(): void {
+    this.previewingTrackId = null;
+    if (!this.musicPlaying) {
+      this.stopScheduler();
+    }
+  }
+
+  private playCustomAudio(url: string): void {
+    try {
+      if (!this.customAudioEl) {
+        const audio = new Audio(url);
+        audio.loop = true;
+        audio.volume = 0.45;
+        this.customAudioEl = audio;
+      }
+      void this.customAudioEl.play().catch(() => {
+        // Fallback to procedural music if custom MP3 fails
+        this.customAudioUrl = null;
+        this.ensureSchedulerRunning();
+      });
+    } catch {
+      this.customAudioUrl = null;
+      this.ensureSchedulerRunning();
+    }
+  }
+
+  private pauseCustomAudio(): void {
+    try {
+      this.customAudioEl?.pause();
+    } catch {
+      // ignore
+    }
+  }
+
+  private resumeCustomAudio(): void {
+    if (this.customAudioEl && !this.musicMuted) {
+      void this.customAudioEl.play().catch(() => undefined);
+    }
+  }
+
+  private ensureSchedulerRunning(): void {
+    if (this.schedulerId !== null || typeof window === 'undefined') return;
+    const ctx = this.getReadyContext(true);
+    if (!ctx) return;
+    this.nextNoteTime = ctx.currentTime + 0.05;
+    this.currentStep = 0;
+    this.schedulerId = window.setInterval(() => {
+      this.scheduleMusicAhead();
+    }, 30);
+  }
+
+  private stopScheduler(): void {
+    if (this.schedulerId !== null) {
+      clearInterval(this.schedulerId);
+      this.schedulerId = null;
+    }
+  }
+
+  private scheduleMusicAhead(): void {
+    const isPreview = Boolean(this.previewingTrackId);
+    if (!isPreview && (!this.musicPlaying || this.musicMuted)) return;
+
+    const ctx = this.getReadyContext(true);
+    if (!ctx) return;
+
+    const trackId = this.previewingTrackId ?? this.activeTrackId;
+    const pattern = TRACK_PATTERNS[trackId] ?? TRACK_PATTERNS.track_hummus_groove;
+    const effectiveBpm = pattern.bpm * (isPreview ? 1 : this.tempoScale);
+    const secondsPer16th = 60 / effectiveBpm / 4;
+
+    if (this.nextNoteTime < ctx.currentTime - 0.25) {
+      this.nextNoteTime = ctx.currentTime + 0.03;
+    }
+
+    while (this.nextNoteTime < ctx.currentTime + 0.14) {
+      this.scheduleStep(ctx, pattern, this.currentStep, this.nextNoteTime, secondsPer16th);
+      this.nextNoteTime += secondsPer16th;
+      this.currentStep = (this.currentStep + 1) % 16;
+    }
+  }
+
+  private scheduleStep(
+    ctx: AudioContext,
+    p: TrackPattern,
+    step: number,
+    time: number,
+    stepDur: number
+  ): void {
+    if (p.kickSteps[step]) {
+      this.tone(ctx, 'sine', 135, 42, time, 0.12, 0.16);
+    }
+    if (p.snareSteps[step]) {
+      this.noise(ctx, time, 0.11, 'highpass', 1100, 2400, 0.065, 0.8);
+      this.tone(ctx, 'triangle', 190, 110, time, 0.07, 0.045);
+    }
+    if (p.hatSteps[step]) {
+      this.noise(ctx, time, 0.04, 'highpass', 5800, 7500, 0.025, 1.0);
+    }
+
+    const bassMidi = p.bassNotes[step];
+    if (bassMidi > 0) {
+      const freq = midiToFreq(bassMidi);
+      this.tone(ctx, p.bassWave, freq, freq, time, stepDur * 0.9, p.bassGain);
+    }
+
+    const leadMidi = p.leadNotes[step];
+    if (leadMidi > 0) {
+      const freq = midiToFreq(leadMidi);
+      this.tone(ctx, p.leadWave, freq, freq * 1.003, time, stepDur * 1.4, p.leadGain);
+    }
+  }
+
+  /* ============ Low-level Synthesis Helpers ============ */
+
+  private getReadyContext(allowWhenSfxMuted = false): AudioContext | null {
+    if (!allowWhenSfxMuted && this.muted) return null;
     try {
       const Ctor = getAudioContextConstructor();
       if (!Ctor) return null;
@@ -106,12 +409,12 @@ export class SoundEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(Math.max(40, freqStart), startTime);
+    osc.frequency.setValueAtTime(Math.max(35, freqStart), startTime);
     if (freqEnd !== freqStart) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), startTime + duration);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(35, freqEnd), startTime + duration);
     }
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(gainPeak, startTime + Math.min(0.015, duration * 0.25));
+    gain.gain.linearRampToValueAtTime(gainPeak, startTime + Math.min(0.014, duration * 0.25));
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -149,7 +452,7 @@ export class SoundEngine {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(gainPeak, startTime + Math.min(0.015, duration * 0.2));
+    gain.gain.linearRampToValueAtTime(gainPeak, startTime + Math.min(0.012, duration * 0.2));
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
     src.connect(filter);
@@ -158,6 +461,8 @@ export class SoundEngine {
     src.start(startTime);
     src.stop(startTime + duration + 0.02);
   }
+
+  /* ============ SFX ============ */
 
   public playLaneSwitch(): void {
     const ctx = this.getReadyContext();
@@ -171,8 +476,8 @@ export class SoundEngine {
     const ctx = this.getReadyContext();
     if (!ctx) return;
     const t = ctx.currentTime;
-    this.tone(ctx, 'sine', 210, 560, t, 0.16, 0.15);
-    this.tone(ctx, 'triangle', 315, 720, t + 0.02, 0.14, 0.07);
+    this.tone(ctx, 'sine', 210, 580, t, 0.16, 0.15);
+    this.tone(ctx, 'triangle', 315, 740, t + 0.02, 0.14, 0.07);
   }
 
   public playSlide(): void {
@@ -205,9 +510,7 @@ export class SoundEngine {
     const ctx = this.getReadyContext();
     if (!ctx) return;
     const t = ctx.currentTime;
-    // Water splash
     this.noise(ctx, t, 0.24, 'bandpass', 900, 2900, 0.13, 1.2);
-    // Joyful ascending catch chime
     this.tone(ctx, 'sine', 587.33, 610, t + 0.02, 0.1, 0.14);
     this.tone(ctx, 'sine', 783.99, 820, t + 0.09, 0.12, 0.14);
     this.tone(ctx, 'triangle', 1046.5, 1120, t + 0.16, 0.22, 0.13);
@@ -217,7 +520,6 @@ export class SoundEngine {
     const ctx = this.getReadyContext();
     if (!ctx) return;
     const t = ctx.currentTime;
-    // Warm creamy golden shield chord
     const notes = [392.0, 493.88, 587.33, 783.99];
     notes.forEach((n, idx) => {
       this.tone(ctx, 'triangle', n, n * 1.015, t + idx * 0.05, 0.28, 0.1);
@@ -229,7 +531,6 @@ export class SoundEngine {
     const ctx = this.getReadyContext();
     if (!ctx) return;
     const t = ctx.currentTime;
-    // Wood crate shatter + bass thud + heroic wipe chime
     this.noise(ctx, t, 0.24, 'bandpass', 1400, 320, 0.22, 0.9);
     this.tone(ctx, 'sawtooth', 160, 58, t, 0.18, 0.15);
     this.tone(ctx, 'triangle', 523.25, 783.99, t + 0.05, 0.24, 0.13);
@@ -239,7 +540,6 @@ export class SoundEngine {
     const ctx = this.getReadyContext();
     if (!ctx) return;
     const t = ctx.currentTime;
-    // Metallic tin pop
     this.tone(ctx, 'square', 680, 920, t, 0.055, 0.06);
     this.tone(ctx, 'triangle', 340, isGolden ? 1040 : 620, t + 0.04, 0.18, 0.13);
     if (isGolden) {
@@ -251,7 +551,6 @@ export class SoundEngine {
     const ctx = this.getReadyContext();
     if (!ctx) return;
     const t = ctx.currentTime;
-    // Comedic bubbly bean jet toot + rising bubbles + whoosh!
     this.tone(ctx, 'sawtooth', 115, 72, t, 0.18, 0.14);
     this.tone(ctx, 'sawtooth', 130, 290, t + 0.09, 0.32, 0.09);
     this.noise(ctx, t + 0.05, 0.62, 'bandpass', 380, 2600, 0.16, 1.3);
@@ -273,7 +572,6 @@ export class SoundEngine {
     const ctx = this.getReadyContext();
     if (!ctx) return;
     const t = ctx.currentTime;
-    // Comedic bonk + splash + descending slide
     this.tone(ctx, 'sawtooth', 240, 90, t, 0.22, 0.18);
     this.noise(ctx, t + 0.02, 0.3, 'lowpass', 1800, 300, 0.2, 0.8);
     this.tone(ctx, 'triangle', 392, 349.23, t + 0.16, 0.14, 0.11);
@@ -313,5 +611,16 @@ export class SoundEngine {
     if (!ctx) return;
     const t = ctx.currentTime;
     this.tone(ctx, 'sine', 420, 680, t, 0.075, 0.12);
+  }
+
+  public playFever(): void {
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    notes.forEach((f, idx) => {
+      this.tone(ctx, 'sawtooth', f, f * 1.02, t + idx * 0.045, 0.22, 0.08);
+      this.tone(ctx, 'triangle', f, f * 1.01, t + idx * 0.045, 0.25, 0.11);
+    });
   }
 }

@@ -1,4 +1,4 @@
-import { EquippedGear } from './shopCatalog';
+import { EquippedGear, MusicTrackId, UpgradeLevels } from './shopCatalog';
 
 export type Lane = -1 | 0 | 1;
 
@@ -142,6 +142,7 @@ export interface RunStats {
   totalCoins: number;
   maxCombo: number;
   obstaclesSmashed: number;
+  obstaclesJumped: number;
   counts: Record<CollectibleKind, number>;
 }
 
@@ -157,10 +158,17 @@ export interface HudSnapshot {
   comboCount: number;
   multiplier: number;
   hasShield: boolean;
+  invulnRemaining: number;
+  magnetLevel: number;
   turboCharge: number;
   turboActive: boolean;
   turboRemainingRatio: number;
+  feverProgress: number; // 0..1
+  feverActive: boolean;
+  feverRemainingRatio: number;
   muted: boolean;
+  musicMuted: boolean;
+  activeTrack: MusicTrackId;
   stats: RunStats;
 }
 
@@ -222,6 +230,28 @@ export const COLLECTIBLE_META: Record<CollectibleKind, CollectibleMeta> = {
   },
 };
 
+export type DailyMissionKind =
+  | 'collect_hummus_run'
+  | 'jump_obstacles'
+  | 'reach_distance'
+  | 'collect_coins'
+  | 'catch_fish';
+
+export interface DailyMission {
+  id: string;
+  kind: DailyMissionKind;
+  title: string;
+  target: number;
+  progress: number;
+  rewardCoins: number;
+  claimed: boolean;
+}
+
+export interface DailyMissionsState {
+  dateKey: string; // YYYY-MM-DD local date
+  missions: DailyMission[];
+}
+
 export interface PlayerProfile {
   uid: string;
   isGuest: boolean;
@@ -237,6 +267,8 @@ export interface PlayerProfile {
   coinsBalance: number;
   ownedItems: string[];
   equipped: EquippedGear;
+  upgrades: UpgradeLevels;
+  dailyMissions?: DailyMissionsState;
   friends: string[]; // friend UIDs (or local handles in guest mode)
   lastUpdated: number;
 }
@@ -266,6 +298,8 @@ export interface LiroyDebugHandle {
   comboCount: number;
   multiplier: number;
   equipped: EquippedGear;
+  upgrades: UpgradeLevels;
+  musicMuted: boolean;
   player: {
     targetLane: Lane;
     laneX: number;

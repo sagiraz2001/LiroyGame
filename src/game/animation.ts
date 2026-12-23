@@ -89,6 +89,7 @@ export function drawAnimatedLeroy(
   // State-driven kinematic offsets (normalized to drawH / drawW)
   let bodyBob = 0;
   let legRot = 0;
+  let legSkewX = 0;
   let legScaleX = 1;
   let legScaleY = 1;
   let torsoRot = player.tilt;
@@ -97,83 +98,88 @@ export function drawAnimatedLeroy(
   let headRot = -player.tilt * 0.45;
   let headOffsetY = 0;
   let headOffsetX = 0;
-  let rodRaise = player.rodWhip * 0.22;
+  let rodRaise = player.rodWhip * 0.24;
   let overallSX = player.squashX;
   let overallSY = player.squashY;
 
   if (state === 'idle') {
-    bodyBob = Math.sin(phase) * drawH * 0.018;
-    legScaleY = 1 + Math.sin(phase) * 0.025;
-    torsoRot = Math.sin(phase * 0.5) * 0.035;
-    headRot = Math.sin(phase * 0.5 + 0.6) * 0.05;
-    headOffsetY = Math.sin(phase - 0.5) * drawH * 0.01;
-    rodRaise += Math.sin(phase * 0.8) * 0.04;
+    bodyBob = Math.sin(phase) * drawH * 0.02;
+    legScaleY = 1 + Math.sin(phase) * 0.03;
+    torsoRot = Math.sin(phase * 0.5) * 0.04;
+    headRot = Math.sin(phase * 0.5 + 0.6) * 0.055;
+    headOffsetY = Math.sin(phase - 0.5) * drawH * 0.012;
+    rodRaise += Math.sin(phase * 0.8) * 0.05;
   } else if (state === 'run') {
     const stride = Math.sin(phase);
     const bounce = Math.abs(stride);
-    bodyBob = bounce * drawH * 0.068;
-    legRot = stride * 0.14;
-    legScaleX = 1 + bounce * 0.08;
-    legScaleY = 0.94 + bounce * 0.1;
-    torsoRot += stride * 0.075 + Math.sin(phase * 2) * 0.02;
-    torsoOffsetX = stride * drawW * 0.018;
-    torsoOffsetY = Math.sin(phase - 0.4) * drawH * 0.016;
-    headRot += -stride * 0.055;
-    headOffsetY = Math.sin(phase - 0.75) * drawH * 0.022;
-    rodRaise += Math.sin(phase - 0.6) * 0.07;
-    overallSX *= 1 + (1 - bounce) * 0.04;
-    overallSY *= 1 - (1 - bounce) * 0.04;
+    bodyBob = bounce * drawH * 0.075;
+    legRot = stride * 0.17;
+    legSkewX = stride * 0.14;
+    legScaleX = 1 + bounce * 0.1;
+    legScaleY = 0.92 + bounce * 0.12;
+    torsoRot += stride * 0.085 + Math.sin(phase * 2) * 0.025;
+    torsoOffsetX = stride * drawW * 0.022;
+    torsoOffsetY = Math.sin(phase - 0.4) * drawH * 0.018;
+    headRot += -stride * 0.065;
+    headOffsetY = Math.sin(phase - 0.75) * drawH * 0.024;
+    rodRaise += Math.sin(phase - 0.6) * 0.09;
+    overallSX *= 1 + (1 - bounce) * 0.045;
+    overallSY *= 1 - (1 - bounce) * 0.045;
   } else if (state === 'jump') {
-    bodyBob = drawH * 0.02;
-    legRot = -0.18;
-    legScaleY = 0.88;
-    torsoRot += -0.12;
-    headRot += -0.06;
-    headOffsetY = -drawH * 0.014;
-    rodRaise += 0.24;
-    overallSX *= 0.92;
-    overallSY *= 1.08;
+    bodyBob = drawH * 0.025;
+    legRot = -0.22;
+    legSkewX = -0.1;
+    legScaleY = 0.84;
+    torsoRot += -0.14;
+    headRot += -0.07;
+    headOffsetY = -drawH * 0.016;
+    rodRaise += 0.28;
+    overallSX *= 0.9;
+    overallSY *= 1.1;
   } else if (state === 'fall') {
-    legRot = 0.14;
-    legScaleY = 1.08;
-    torsoRot += 0.09;
-    headRot += 0.08;
-    headOffsetY = drawH * 0.012;
-    rodRaise -= 0.06;
-    overallSX *= 0.94;
-    overallSY *= 1.05;
+    legRot = 0.16;
+    legSkewX = 0.08;
+    legScaleY = 1.09;
+    torsoRot += 0.11;
+    headRot += 0.09;
+    headOffsetY = drawH * 0.014;
+    rodRaise -= 0.08;
+    overallSX *= 0.93;
+    overallSY *= 1.06;
   } else if (state === 'slide') {
-    bodyBob = -drawH * 0.05;
-    legRot = 0.34;
-    legScaleX = 1.24;
-    legScaleY = 0.66;
-    torsoRot += 0.24;
-    torsoOffsetY = drawH * 0.12;
-    torsoOffsetX = -drawW * 0.06;
-    headRot += -0.14;
-    headOffsetY = drawH * 0.11;
-    headOffsetX = -drawW * 0.04;
-    overallSX *= 1.2;
-    overallSY *= 0.62;
+    bodyBob = -drawH * 0.055;
+    legRot = 0.38;
+    legSkewX = -0.22;
+    legScaleX = 1.26;
+    legScaleY = 0.64;
+    torsoRot += 0.26;
+    torsoOffsetY = drawH * 0.13;
+    torsoOffsetX = -drawW * 0.065;
+    headRot += -0.16;
+    headOffsetY = drawH * 0.115;
+    headOffsetX = -drawW * 0.045;
+    overallSX *= 1.22;
+    overallSY *= 0.6;
   } else if (state === 'hit') {
-    torsoRot += -0.22 * Math.sin(time * 36);
-    headRot += 0.18 * Math.sin(time * 36);
-    overallSX *= 1.06;
-    overallSY *= 0.94;
+    torsoRot += -0.24 * Math.sin(time * 36);
+    headRot += 0.2 * Math.sin(time * 36);
+    overallSX *= 1.07;
+    overallSY *= 0.93;
   } else if (state === 'turbo') {
     const buzz = Math.sin(phase);
-    bodyBob = Math.abs(buzz) * drawH * 0.08;
-    legRot = buzz * 0.22;
-    torsoRot += 0.14 + buzz * 0.06;
-    headRot += -0.08;
-    headOffsetY = -drawH * 0.015;
-    rodRaise += 0.16 + Math.sin(time * 18) * 0.05;
+    bodyBob = Math.abs(buzz) * drawH * 0.085;
+    legRot = buzz * 0.25;
+    legSkewX = buzz * 0.18;
+    torsoRot += 0.16 + buzz * 0.07;
+    headRot += -0.09;
+    headOffsetY = -drawH * 0.016;
+    rodRaise += 0.18 + Math.sin(time * 18) * 0.06;
   }
 
   // Landing impact squash
   if (player.landSquash > 0) {
-    overallSX *= 1 + player.landSquash * 0.18;
-    overallSY *= 1 - player.landSquash * 0.16;
+    overallSX *= 1 + player.landSquash * 0.2;
+    overallSY *= 1 - player.landSquash * 0.18;
   }
 
   const blinkAlpha = player.invulnTimer > 0 && Math.floor(time * 16) % 2 === 0 ? 0.52 : 1;
@@ -250,6 +256,7 @@ export function drawAnimatedLeroy(
     ctx.save();
     ctx.translate(hipX, hipY);
     ctx.rotate(legRot);
+    ctx.transform(1, 0, legSkewX, 1, 0, 0);
     ctx.scale(legScaleX, legScaleY);
     ctx.drawImage(rig.legs, -drawW * 0.49, -drawH * 0.56, drawW, drawH);
     ctx.restore();
@@ -390,8 +397,10 @@ function drawVestOverlay(
   const cx = ox + w * 0.54;
   const cy = oy + h * 0.41;
 
-  if (vestId === 'vest_surf') {
+  if (vestId === 'vest_cyber' || vestId === 'vest_surf') {
     ctx.strokeStyle = '#22d3ee';
+    ctx.shadowColor = '#22d3ee';
+    ctx.shadowBlur = 8;
     ctx.lineWidth = w * 0.025;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -516,19 +525,21 @@ function drawGlassesOverlay(
     ctx.moveTo(w * 0.02, -h * 0.012);
     ctx.lineTo(w * 0.044, h * 0.01);
     ctx.stroke();
-  } else if (glassesId === 'glasses_snorkel') {
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.55)';
-    ctx.strokeStyle = '#06b6d4';
+  } else if (glassesId === 'glasses_neon' || glassesId === 'glasses_snorkel') {
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.55)';
+    ctx.strokeStyle = '#22d3ee';
+    ctx.shadowColor = '#22d3ee';
+    ctx.shadowBlur = 10;
     ctx.lineWidth = Math.max(3, w * 0.018);
     ctx.beginPath();
-    ctx.roundRect(-w * 0.078, -h * 0.032, w * 0.156, h * 0.064, w * 0.028);
+    ctx.roundRect(-w * 0.08, -h * 0.026, w * 0.16, h * 0.052, w * 0.024);
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = '#f97316';
-    ctx.lineWidth = Math.max(2.5, w * 0.014);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = Math.max(1.5, w * 0.008);
     ctx.beginPath();
-    ctx.moveTo(w * 0.078, -h * 0.01);
-    ctx.lineTo(w * 0.105, -h * 0.09);
+    ctx.moveTo(-w * 0.06, 0);
+    ctx.lineTo(w * 0.06, 0);
     ctx.stroke();
   } else if (glassesId === 'glasses_stars') {
     const pulse = 1 + Math.sin(time * 8) * 0.06;
@@ -573,10 +584,10 @@ function drawHatOverlay(
   ctx.lineWidth = Math.max(2, w * 0.012);
   ctx.lineJoin = 'round';
 
-  if (hatId === 'hat_bucket') {
-    ctx.fillStyle = '#0ea5e9';
+  if (hatId === 'hat_pro' || hatId === 'hat_bucket') {
+    ctx.fillStyle = '#0284c7';
     ctx.beginPath();
-    ctx.ellipse(0, h * 0.015, w * 0.125, h * 0.028, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, h * 0.015, w * 0.128, h * 0.028, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.beginPath();
@@ -587,7 +598,7 @@ function drawHatOverlay(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#facc15';
+    ctx.fillStyle = '#22d3ee';
     ctx.fillRect(-w * 0.078, -h * 0.008, w * 0.156, h * 0.016);
   } else if (hatId === 'hat_straw') {
     ctx.fillStyle = '#fde68a';
@@ -722,13 +733,13 @@ export function drawShopPreviewLeroy(
   // Preview trail sparkles behind Leroy
   if (equipped.trail) {
     const palette =
-      equipped.trail === 'trail_ocean'
-        ? ['#38bdf8', '#bae6fd', '#ffffff']
-        : equipped.trail === 'trail_hummus'
-          ? ['#facc15', '#fef3c7', '#d97706']
-          : equipped.trail === 'trail_chili'
-            ? ['#ef4444', '#f97316', '#fde047']
-            : ['#ec4899', '#a855f7', '#38bdf8', '#facc15'];
+      equipped.trail === 'trail_hummus'
+        ? ['#facc15', '#fef3c7', '#d97706']
+        : equipped.trail === 'trail_banana'
+          ? ['#fef08a', '#facc15', '#eab308']
+          : equipped.trail === 'trail_cyber'
+            ? ['#22d3ee', '#38bdf8', '#a5f3fc']
+            : ['#a855f7', '#ec4899', '#f97316'];
     for (let i = 0; i < 8; i++) {
       const p = (time * 1.4 + i * 0.14) % 1;
       const sx = width * 0.36 - p * width * 0.25 + Math.sin(time * 5 + i) * 6;

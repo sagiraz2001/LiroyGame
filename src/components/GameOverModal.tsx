@@ -1,5 +1,5 @@
 import { COLLECTIBLE_META, COLLECTIBLE_ORDER, CollectibleKind, RunStats } from '../game/types';
-import { GoogleGIcon } from './Icons';
+import { GoogleGIcon, WhatsAppIcon } from './Icons';
 
 interface GameOverModalProps {
   stats: RunStats;
@@ -12,7 +12,7 @@ interface GameOverModalProps {
   onHome: () => void;
 }
 
-const CONFETTI_COLORS = ['#facc15', '#38bdf8', '#f97316', '#a855f7', '#22c55e', '#ef4444'];
+const CONFETTI_COLORS = ['#facc15', '#22d3ee', '#f97316', '#a855f7', '#22c55e', '#ef4444'];
 
 const CONFETTI_PIECES = Array.from({ length: 28 }, (_, i) => ({
   id: i,
@@ -37,6 +37,9 @@ export function GameOverModal({
     : stats.distance >= 250
       ? 'איזו ריצה מטורפת!'
       : 'אוי, נשפך החומוס!';
+
+  const shareText = `🏆 עשיתי ${stats.score.toLocaleString('he-IL')} נקודות (${stats.distance} מ׳) ב-"לירוי ראן: מרוץ החומוס והדגים"! חושבים שתצליחו לעבור אותי? בואו לרוץ:\nhttps://liroygame.razzsagi2001.workers.dev`;
+  const whatsappHref = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="סיום משחק">
@@ -116,6 +119,17 @@ export function GameOverModal({
           <button type="button" id="play-again-btn" className="btn-primary" onClick={onReplay}>
             <span>רוץ שוב!</span>
           </button>
+
+          <a
+            id="whatsapp-share-btn"
+            className="btn-whatsapp"
+            href={whatsappHref}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <WhatsAppIcon />
+            <span>אתגר חברים בוואטסאפ</span>
+          </a>
 
           <div className="start-dock">
             <button type="button" id="gameover-shop-btn" className="btn-dock accent-gold" onClick={onOpenShop}>

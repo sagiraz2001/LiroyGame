@@ -1,19 +1,42 @@
 import { useEffect, useRef, useState } from 'react';
 import { drawShopPreviewLeroy } from '../game/animation';
 import { GameAssets } from '../game/assets';
-import { SHOP_CATEGORIES, SHOP_ITEMS, ShopCategory } from '../game/shopCatalog';
+import {
+  CosmeticSlot,
+  getUpgradeNextPrice,
+  MusicTrackId,
+  SHOP_CATEGORIES,
+  SHOP_ITEMS,
+  ShopCategory,
+  UPGRADE_DEFS,
+  UpgradeId,
+} from '../game/shopCatalog';
 import { PlayerProfile } from '../game/types';
 
 interface ShopModalProps {
   assets: GameAssets;
   profile: PlayerProfile;
+  previewingTrackId: MusicTrackId | null;
   onBuy: (itemId: string) => { ok: true } | { ok: false; error: string };
+  onBuyUpgrade: (upgradeId: UpgradeId) => { ok: true } | { ok: false; error: string };
   onToggleEquip: (itemId: string) => void;
+  onPreviewTrack: (trackId: MusicTrackId) => void;
+  onStopPreview: () => void;
   onClose: () => void;
 }
 
-export function ShopModal({ assets, profile, onBuy, onToggleEquip, onClose }: ShopModalProps) {
-  const [category, setCategory] = useState<ShopCategory>('hat');
+export function ShopModal({
+  assets,
+  profile,
+  previewingTrackId,
+  onBuy,
+  onBuyUpgrade,
+  onToggleEquip,
+  onPreviewTrack,
+  onStopPreview,
+  onClose,
+}: ShopModalProps) {
+  const [category, setCategory] = useState<ShopCategory>('outfit');
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const equippedRef = useRef(profile.equipped);
@@ -54,7 +77,16 @@ export function ShopModal({ assets, profile, onBuy, onToggleEquip, onClose }: Sh
   const handleBuy = (itemId: string, name: string) => {
     const res = onBuy(itemId);
     if (res.ok) {
-      setFeedback({ kind: 'success', text: `תתחדש! "${name}" נקנה והולבש על לירוי ✨` });
+      setFeedback({ kind: 'success', text: `תתחדש! "${name}" נרכש והופעל ✨` });
+    } else {
+      setFeedback({ kind: 'error', text: res.error });
+    }
+  };
+
+  const handleUpgrade = (upgradeId: UpgradeId, name: string, nextLevel: number) => {
+    const res = onBuyUpgrade(upgradeId);
+    if (res.ok) {
+      setFeedback({ kind: 'success', text: `שודרג! "${name}" עלה לרמה ${nextLevel} ⚡` });
     } else {
       setFeedback({ kind: 'error', text: res.error });
     }
@@ -69,7 +101,10 @@ export function ShopModal({ assets, profile, onBuy, onToggleEquip, onClose }: Sh
             type="button"
             id="close-shop-btn"
             className="close-btn"
-            onClick={onClose}
+            onClick={() => {
+              onStopPreview();
+              onClose();
+            }}
             aria-label="סגור חנות"
           >
             ✕
@@ -107,53 +142,138 @@ export function ShopModal({ assets, profile, onBuy, onToggleEquip, onClose }: Sh
         </div>
 
         <div className="shop-items-list">
-          {filteredItems.map((item) => {
-            const owned = profile.ownedItems.includes(item.id);
-            const equipped = profile.equipped[item.category] === item.id;
-            const canAfford = profile.coinsBalance >= item.price;
+          {category === 'upgrade'
+            ? UPGRADE_DEFS.map((upg) => {
+                const currentLevel = profile.upgrades[upg.id] ?? 0;
+                const price = getUpgradeNextPrice(upg.id, currentLevel);
+                const isMax = currentLevel >= upg.maxLevel || price === null;
+                const canAfford = price !== null && profile.coinsBalance >= price;
 
-            return (
-              <div key={item.id} className={`shop-item-row ${equipped ? 'equipped' : ''}`} id={`shop-item-${item.id}`}>
-                <div className="shop-item-badge" style={{ backgroundColor: item.accentColor }}>
-                  {item.badgeEmoji}
-                </div>
-                <div className="shop-item-info">
-                  <div className="shop-item-name">{item.name}</div>
-                  <div className="shop-item-desc">{item.description}</div>
-                </div>
-                {!owned ? (
-                  <button
-                    type="button"
-                    id={`buy-${item.id}`}
-                    className="shop-action-btn buy"
-                    disabled={!canAfford}
-                    onClick={() => handleBuy(item.id, item.name)}
+                return (
+                  <div
+                    key={upg.id}
+                    className={`shop-item-row ${isMax ? 'equipped' : ''}`}
+                    id={`shop-item-${upg.id}`}
                   >
-                    <span>🪙</span>
-                    <span>{item.price}</span>
-                  </button>
-                ) : equipped ? (
-                  <button
-                    type="button"
-                    id={`equip-${item.id}`}
-                    className="shop-action-btn unequip"
-                    onClick={() => onToggleEquip(item.id)}
+                    <div className="shop-item-badge" style={{ backgroundColor: upg.accentColor }}>
+                      {upg.badgeEmoji}
+                    </div>
+                    <div className="shop-item-info">
+                      <div className="shop-item-name">
+                        {upg.name}{' '}
+                        <span className="upgrade-lvl-tag">
+                          רמה {currentLevel}/{upg.maxLevel}
+                        </span>
+                      </div>
+                      <div className="shop-item-desc">{upg.description}</div>
+                      <div className="upgrade-bars" aria-hidden="true">
+                        {Array.from({ length: upg.maxLevel }, (_, idx) => (
+                          <span
+                            key={idx}
+                            className={`upgrade-bar-seg ${idx < currentLevel ? 'filled' : ''}`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    {isMax ? (
+                      <span className="shop-max-pill">מקסימום ✓</span>
+                    ) : (
+                      <button
+                        type="button"
+                        id={`buy-${upg.id}`}
+                        className="shop-action-btn buy"
+                        disabled={!canAfford}
+                        onClick={() => handleUpgrade(upg.id, upg.name, currentLevel + 1)}
+                      >
+                        <img src={assets.coinDataUrl} alt="" style={{ width: 15, height: 15 }} />
+                        <span>{price}</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            : filteredItems.map((item) => {
+                const owned = Boolean(item.isDefaultFree) || profile.ownedItems.includes(item.id);
+                const slot: CosmeticSlot = item.slot ?? (item.category as CosmeticSlot);
+                const equipped = profile.equipped[slot] === item.id;
+                const canAfford = profile.coinsBalance >= item.price;
+                const isMusic = item.category === 'music';
+                const isPreviewing = isMusic && previewingTrackId === item.id;
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`shop-item-row ${equipped ? 'equipped' : ''}`}
+                    id={`shop-item-${item.id}`}
                   >
-                    הסר
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    id={`equip-${item.id}`}
-                    className="shop-action-btn equip"
-                    onClick={() => onToggleEquip(item.id)}
-                  >
-                    הלבש
-                  </button>
-                )}
-              </div>
-            );
-          })}
+                    <div className="shop-item-badge" style={{ backgroundColor: item.accentColor }}>
+                      {item.badgeEmoji}
+                    </div>
+                    <div className="shop-item-info">
+                      <div className="shop-item-name">
+                        {item.name}
+                        {item.isDefaultFree && <span className="free-tag">חינם</span>}
+                      </div>
+                      <div className="shop-item-desc">{item.description}</div>
+                    </div>
+
+                    <div className="shop-row-actions">
+                      {isMusic && (
+                        <button
+                          type="button"
+                          id={`preview-${item.id}`}
+                          className={`shop-preview-btn ${isPreviewing ? 'playing' : ''}`}
+                          onClick={() =>
+                            isPreviewing
+                              ? onStopPreview()
+                              : onPreviewTrack(item.id as MusicTrackId)
+                          }
+                          aria-label={isPreviewing ? `עצור תצוגה של ${item.name}` : `נגן תצוגה של ${item.name}`}
+                          title={isPreviewing ? 'עצור' : 'השמע טעימה'}
+                        >
+                          {isPreviewing ? '⏹' : '▶'}
+                        </button>
+                      )}
+
+                      {!owned ? (
+                        <button
+                          type="button"
+                          id={`buy-${item.id}`}
+                          className="shop-action-btn buy"
+                          disabled={!canAfford}
+                          onClick={() => handleBuy(item.id, item.name)}
+                        >
+                          <img src={assets.coinDataUrl} alt="" style={{ width: 15, height: 15 }} />
+                          <span>{item.price}</span>
+                        </button>
+                      ) : equipped ? (
+                        isMusic ? (
+                          <span className="shop-active-pill">מושמע ✓</span>
+                        ) : (
+                          <button
+                            type="button"
+                            id={`equip-${item.id}`}
+                            className="shop-action-btn unequip"
+                            onClick={() => onToggleEquip(item.id)}
+                          >
+                            הסר
+                          </button>
+                        )
+                      ) : (
+                        <button
+                          type="button"
+                          id={`equip-${item.id}`}
+                          className="shop-action-btn equip"
+                          onClick={() => onToggleEquip(item.id)}
+                        >
+                          {isMusic ? 'בחר שיר' : 'הלבש'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
         </div>
       </div>
     </div>

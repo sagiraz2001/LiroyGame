@@ -17,9 +17,22 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { getShopItem, type EquippedGear } from '../game/shopCatalog';
+import {
+  getShopItem,
+  getUpgradeDef,
+  getUpgradeNextPrice,
+  type CosmeticSlot,
+  type EquippedGear,
+  type UpgradeId,
+  type UpgradeLevels,
+} from '../game/shopCatalog';
 import type { FriendLeaderboardEntry, PlayerProfile, RunStats } from '../game/types';
 import { auth, db, googleProvider, isFirebaseConfigured } from '../firebase';
+import {
+  applyRunToMissions,
+  claimMissionInProfile,
+  ensureTodayMissions,
+} from './missionsService';
 
 const PROFILE_STORAGE_KEY = 'liroy_run_profile_v2';
 const LEGACY_HIGH_SCORE_KEY = 'liroy_run_highscore';
@@ -62,7 +75,28 @@ const SAMPLE_PIER_RIVALS: ReadonlyArray<FriendLeaderboardEntry> = [
   },
 ];
 
-const EQUIP_CATEGORIES = ['hat', 'glasses', 'vest', 'rod', 'trail', 'effect'] as const;
+const EQUIP_CATEGORIES: readonly CosmeticSlot[] = [
+  'hat',
+  'glasses',
+  'vest',
+  'rod',
+  'trail',
+  'effect',
+  'music',
+];
+
+function sanitizeUpgrades(raw: unknown): UpgradeLevels {
+  if (!raw || typeof raw !== 'object') return {};
+  const obj = raw as Record<string, unknown>;
+  const out: UpgradeLevels = {};
+  for (const key of ['upg_magnet', 'upg_shield', 'upg_multiplier', 'upg_turbo'] as UpgradeId[]) {
+    const val = Number(obj[key]);
+    if (Number.isFinite(val) && val > 0) {
+      out[key] = Math.min(5, Math.floor(val));
+    }
+  }
+  return out;
+}
 
 function randomChars(length: number, alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'): string {
   let out = '';
@@ -139,8 +173,10 @@ export function createGuestProfile(): PlayerProfile {
     highScore: readLegacyHighScore(),
     bestDistance: 0,
     coinsBalance: 0,
-    ownedItems: [],
-    equipped: {},
+    ownedItems: ['track_hummus_groove'],
+    equipped: { music: 'track_hummus_groove' },
+    upgrades: {},
+    dailyMissions: ensureTodayMissions(),
     friends: [],
     lastUpdated: Date.now(),
   };
@@ -178,6 +214,15 @@ export function loadLocalProfile(): PlayerProfile {
         ? cleanUsernameDisplay(parsed.username) || fallback.username
         : fallback.username;
 
+    const ownedItems = Array.isArray(parsed.ownedItems)
+      ? Array.from(new Set(['track_hummus_groove', ...parsed.ownedItems.filter((x): x is string => typeof x === 'string')]))
+      : ['track_hummus_groove'];
+
+    const equipped = sanitizeEquipped(parsed.equippedItems ?? parsed.equipped);
+    if (!equipped.music) {
+      equipped.music = 'track_hummus_groove';
+    }
+
     return {
       uid: typeof parsed.uid === 'string' && parsed.uid ? parsed.uid : fallback.uid,
       isGuest: parsed.isGuest !== false,
@@ -206,10 +251,10 @@ export function loadLocalProfile(): PlayerProfile {
         0,
         Math.floor(Number.isFinite(parsed.coinsBalance) ? Number(parsed.coinsBalance) : 0)
       ),
-      ownedItems: Array.isArray(parsed.ownedItems)
-        ? Array.from(new Set(parsed.ownedItems.filter((x): x is string => typeof x === 'string')))
-        : [],
-      equipped: sanitizeEquipped(parsed.equippedItems ?? parsed.equipped),
+      ownedItems,
+      equipped,
+      upgrades: sanitizeUpgrades(parsed.upgrades),
+      dailyMissions: ensureTodayMissions(parsed.dailyMissions),
       friends: Array.isArray(parsed.friends)
         ? Array.from(new Set(parsed.friends.filter((x): x is string => typeof x === 'string')))
         : [],
@@ -273,6 +318,8 @@ async function syncProfileToFirestore(profile: PlayerProfile): Promise<void> {
         coinsBalance: profile.coinsBalance,
         ownedItems: profile.ownedItems,
         equippedItems: profile.equipped,
+        upgrades: profile.upgrades,
+        dailyMissions: profile.dailyMissions,
         friends: profile.friends,
         updatedAt: now,
       },
@@ -303,6 +350,15 @@ async function tryReserveUsernameSilently(uid: string, desired: string): Promise
   }
 }
 
+function mergeUpgradeLevels(a: UpgradeLevels, b: UpgradeLevels): UpgradeLevels {
+  const out: UpgradeLevels = { ...a };
+  for (const key of ['upg_magnet', 'upg_shield', 'upg_multiplier', 'upg_turbo'] as UpgradeId[]) {
+    const best = Math.max(a[key] ?? 0, b[key] ?? 0);
+    if (best > 0) out[key] = best;
+  }
+  return out;
+}
+
 async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
   const local = loadLocalProfile();
   const baseSuggested =
@@ -326,8 +382,10 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
     highScore: local.highScore,
     bestDistance: local.bestDistance,
     coinsBalance: local.coinsBalance,
-    ownedItems: local.ownedItems.slice(),
-    equipped: { ...local.equipped },
+    ownedItems: Array.from(new Set(['track_hummus_groove', ...local.ownedItems])),
+    equipped: { music: 'track_hummus_groove', ...local.equipped },
+    upgrades: { ...local.upgrades },
+    dailyMissions: ensureTodayMissions(local.dailyMissions),
     friends: local.isGuest ? [] : local.friends.slice(),
     lastUpdated: Date.now(),
   };
@@ -342,6 +400,7 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
       };
       const unionOwned = Array.from(
         new Set([
+          'track_hummus_groove',
           ...(Array.isArray(remote.ownedItems) ? remote.ownedItems : []),
           ...local.ownedItems,
         ])
@@ -356,6 +415,29 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
         typeof remote.username === 'string' && remote.username
           ? cleanUsernameDisplay(remote.username)
           : baseSuggested;
+      const mergedEquipped: EquippedGear = {
+        music: 'track_hummus_groove',
+        ...sanitizeEquipped(local.equipped),
+        ...sanitizeEquipped(remote.equippedItems ?? remote.equipped),
+      };
+      const localMissions = ensureTodayMissions(local.dailyMissions);
+      const remoteMissions = ensureTodayMissions(remote.dailyMissions);
+      const mergedMissions =
+        remoteMissions.dateKey === localMissions.dateKey
+          ? {
+              dateKey: localMissions.dateKey,
+              missions: localMissions.missions.map((lm, i) => {
+                const rm = remoteMissions.missions[i];
+                if (!rm || rm.id !== lm.id) return lm;
+                return {
+                  ...lm,
+                  progress: Math.max(lm.progress, rm.progress),
+                  claimed: lm.claimed || rm.claimed,
+                };
+              }),
+            }
+          : localMissions;
+
       merged = {
         uid: user.uid,
         isGuest: false,
@@ -375,10 +457,9 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
         bestDistance: Math.max(Number(remote.bestDistance || 0), local.bestDistance),
         coinsBalance: Math.max(Number(remote.coinsBalance || 0), local.coinsBalance),
         ownedItems: unionOwned,
-        equipped: {
-          ...sanitizeEquipped(local.equipped),
-          ...sanitizeEquipped(remote.equippedItems ?? remote.equipped),
-        },
+        equipped: mergedEquipped,
+        upgrades: mergeUpgradeLevels(local.upgrades, sanitizeUpgrades(remote.upgrades)),
+        dailyMissions: mergedMissions,
         friends: unionFriends,
         lastUpdated: Date.now(),
       };
@@ -618,6 +699,7 @@ export function recordRunToProfile(profile: PlayerProfile, stats: RunStats): Pla
     highScore: Math.max(profile.highScore, stats.score),
     bestDistance: Math.max(profile.bestDistance, stats.distance),
     coinsBalance: Math.max(0, profile.coinsBalance + Math.max(0, stats.coinsEarned)),
+    dailyMissions: applyRunToMissions(profile.dailyMissions, stats),
     lastUpdated: Date.now(),
   };
   saveLocalProfile(updated);
@@ -631,8 +713,24 @@ export function purchaseShopItem(
 ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
   const item = getShopItem(itemId);
   if (!item) return { ok: false, error: 'פריט לא נמצא' };
-  if (profile.ownedItems.includes(item.id)) {
-    return { ok: true, profile };
+  const slot: CosmeticSlot = item.slot ?? (item.category as CosmeticSlot);
+
+  if (item.isDefaultFree || profile.ownedItems.includes(item.id)) {
+    const ownedItems = profile.ownedItems.includes(item.id)
+      ? profile.ownedItems
+      : [...profile.ownedItems, item.id];
+    const updated: PlayerProfile = {
+      ...profile,
+      ownedItems,
+      equipped: {
+        ...profile.equipped,
+        [slot]: item.id,
+      },
+      lastUpdated: Date.now(),
+    };
+    saveLocalProfile(updated);
+    void syncProfileToFirestore(updated);
+    return { ok: true, profile: updated };
   }
   if (profile.coinsBalance < item.price) {
     return { ok: false, error: 'אין מספיק מטבעות — רוצו לאסוף עוד!' };
@@ -644,7 +742,7 @@ export function purchaseShopItem(
     ownedItems: [...profile.ownedItems, item.id],
     equipped: {
       ...profile.equipped,
-      [item.category]: item.id,
+      [slot]: item.id,
     },
     lastUpdated: Date.now(),
   };
@@ -655,23 +753,78 @@ export function purchaseShopItem(
 
 export function toggleEquipItem(profile: PlayerProfile, itemId: string): PlayerProfile {
   const item = getShopItem(itemId);
-  if (!item || !profile.ownedItems.includes(item.id)) return profile;
+  if (!item) return profile;
+  const isOwned = item.isDefaultFree || profile.ownedItems.includes(item.id);
+  if (!isOwned) return profile;
 
+  const slot: CosmeticSlot = item.slot ?? (item.category as CosmeticSlot);
   const nextEquipped: EquippedGear = { ...profile.equipped };
-  if (nextEquipped[item.category] === item.id) {
-    delete nextEquipped[item.category];
+
+  if (slot === 'music') {
+    nextEquipped.music = item.id;
+  } else if (nextEquipped[slot] === item.id) {
+    delete nextEquipped[slot];
   } else {
-    nextEquipped[item.category] = item.id;
+    nextEquipped[slot] = item.id;
   }
 
   const updated: PlayerProfile = {
     ...profile,
+    ownedItems: profile.ownedItems.includes(item.id)
+      ? profile.ownedItems
+      : [...profile.ownedItems, item.id],
     equipped: nextEquipped,
     lastUpdated: Date.now(),
   };
   saveLocalProfile(updated);
   void syncProfileToFirestore(updated);
   return updated;
+}
+
+export function purchaseUpgrade(
+  profile: PlayerProfile,
+  upgradeId: UpgradeId
+): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+  const def = getUpgradeDef(upgradeId);
+  if (!def) return { ok: false, error: 'שדרוג לא נמצא' };
+
+  const currentLevel = profile.upgrades[upgradeId] ?? 0;
+  if (currentLevel >= def.maxLevel) {
+    return { ok: false, error: 'השדרוג כבר ברמה המקסימלית!' };
+  }
+
+  const price = getUpgradeNextPrice(upgradeId, currentLevel);
+  if (price === null) {
+    return { ok: false, error: 'השדרוג כבר ברמה המקסימלית!' };
+  }
+  if (profile.coinsBalance < price) {
+    return { ok: false, error: 'אין מספיק מטבעות — רוצו לאסוף עוד!' };
+  }
+
+  const updated: PlayerProfile = {
+    ...profile,
+    coinsBalance: profile.coinsBalance - price,
+    upgrades: {
+      ...profile.upgrades,
+      [upgradeId]: currentLevel + 1,
+    },
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { ok: true, profile: updated };
+}
+
+export function claimDailyMission(
+  profile: PlayerProfile,
+  missionId: string
+): { profile: PlayerProfile; reward: number } {
+  const result = claimMissionInProfile(profile, missionId);
+  if (result.reward > 0) {
+    saveLocalProfile(result.profile);
+    void syncProfileToFirestore(result.profile);
+  }
+  return result;
 }
 
 export function grantDebugCoins(profile: PlayerProfile, amount: number): PlayerProfile {
