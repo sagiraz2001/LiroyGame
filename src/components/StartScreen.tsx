@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { COLLECTIBLE_META, COLLECTIBLE_ORDER, CollectibleKind, PlayerProfile } from '../game/types';
-import { PlayIcon, SoundOffIcon, SoundOnIcon } from './Icons';
+import { GoogleGIcon, PlayIcon, SoundOffIcon, SoundOnIcon } from './Icons';
 
 interface StartScreenProps {
   splashUrl: string;
@@ -12,6 +12,7 @@ interface StartScreenProps {
   onOpenShop: () => void;
   onOpenFriends: () => void;
   onOpenProfile: () => void;
+  onGoogleSignIn: () => Promise<void>;
   onToggleMute: () => void;
 }
 
@@ -25,6 +26,7 @@ export function StartScreen({
   onOpenShop,
   onOpenFriends,
   onOpenProfile,
+  onGoogleSignIn,
   onToggleMute,
 }: StartScreenProps) {
   const [imgError, setImgError] = useState(false);
@@ -32,24 +34,39 @@ export function StartScreen({
   return (
     <section className="start-screen" aria-label="מסך פתיחה">
       <div className="start-topbar">
-        <button
-          type="button"
-          id="open-profile-btn"
-          className="profile-chip"
-          onClick={onOpenProfile}
-          aria-label="פרופיל והתחברות Google"
-        >
-          <span className="profile-chip-avatar">
-            {profile.photoURL ? (
-              <img src={profile.photoURL} alt="" />
-            ) : (
-              (profile.username[0] ?? 'ל').toUpperCase()
-            )}
-          </span>
-          <span className="profile-chip-label">
-            {profile.isGuest ? `אורח · @${profile.username}` : `@${profile.username}`}
-          </span>
-        </button>
+        <div className="start-topbar-start">
+          <button
+            type="button"
+            id="open-profile-btn"
+            className="profile-chip"
+            onClick={onOpenProfile}
+            aria-label="פרופיל ושם משתמש"
+          >
+            <span className="profile-chip-avatar">
+              {profile.photoURL ? (
+                <img src={profile.photoURL} alt="" />
+              ) : (
+                (profile.username[0] ?? 'ל').toUpperCase()
+              )}
+            </span>
+            <span className="profile-chip-label">
+              {profile.isGuest ? `@${profile.username}` : `☁️ @${profile.username}`}
+            </span>
+          </button>
+
+          {profile.isGuest && (
+            <button
+              type="button"
+              id="start-google-btn"
+              className="google-mini-pill"
+              onClick={() => void onGoogleSignIn()}
+              aria-label="התחבר עם Google"
+            >
+              <GoogleGIcon />
+              <span>התחבר</span>
+            </button>
+          )}
+        </div>
 
         <div className="start-topbar-end">
           <button

@@ -1,6 +1,5 @@
 import { FormEvent, useState } from 'react';
 import { PlayerProfile } from '../game/types';
-import { isFirebaseConfigured } from '../services/firebase';
 import { updateUsername } from '../services/profileService';
 import { GoogleGIcon } from './Icons';
 
@@ -34,7 +33,10 @@ export function ProfileModal({
     if (res.ok) {
       onProfileChange(res.profile);
       setHandleInput(res.profile.username);
-      setFeedback({ kind: 'success', text: `שם המשתמש עודכן ל-@${res.profile.username}!` });
+      setFeedback({
+        kind: 'success',
+        text: `שם המשתמש נשמר: \u200E@${res.profile.username}!`,
+      });
     } else {
       setFeedback({ kind: 'error', text: res.error });
     }
@@ -56,6 +58,12 @@ export function ProfileModal({
           </button>
         </div>
 
+        {profile.needsUsernameSetup && (
+          <div className="status-banner info" id="first-login-banner">
+            ברוך הבא! בחרו שם משתמש ייחודי שיוצג לחברים בלוח השיאים 🎉
+          </div>
+        )}
+
         <div className="profile-hero">
           <div className="profile-avatar-lg">
             {profile.photoURL ? (
@@ -68,7 +76,9 @@ export function ProfileModal({
             {profile.displayName}
           </div>
           <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#0369a1' }}>
-            {profile.isGuest ? 'מצב אורח (שמור מקומית במכשיר)' : profile.email ?? 'מחובר ל-Google Cloud'}
+            {profile.isGuest
+              ? 'שמור מקומית · התחבר עם Google לסנכרון ענן'
+              : `☁️ מחובר לענן (${profile.email ?? 'Firebase'})`}
           </div>
         </div>
 
@@ -98,7 +108,7 @@ export function ProfileModal({
               className="text-input"
               value={handleInput}
               onChange={(e) => setHandleInput(e.target.value)}
-              placeholder="liroy_king"
+              placeholder="LiroyKing"
               style={{ direction: 'ltr' }}
               autoCapitalize="none"
               autoCorrect="off"
@@ -111,16 +121,6 @@ export function ProfileModal({
 
         {feedback && <div className={`status-banner ${feedback.kind}`}>{feedback.text}</div>}
         {authNotice && <div className="status-banner info">{authNotice}</div>}
-
-        {!isFirebaseConfigured && (
-          <div className="status-banner info">
-            הערה: חיבור Firebase (Google + Firestore) יופעל אוטומטית ברגע שיוגדרו משתני הסביבה{' '}
-            <code dir="ltr" style={{ fontWeight: 900, direction: 'ltr', unicodeBidi: 'isolate' }}>
-              VITE_FIREBASE_*
-            </code>
-            . בינתיים הכל נשמר מקומית בצורה חלקה!
-          </div>
-        )}
 
         <div className="modal-actions" style={{ marginTop: 2 }}>
           {profile.isGuest ? (

@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { getEquippedBadges } from '../game/shopCatalog';
 import { FriendLeaderboardEntry, PlayerProfile } from '../game/types';
-import { addFriendByQuery, fetchLeaderboard } from '../services/profileService';
+import { addFriendByQuery, fetchLeaderboard, removeFriend } from '../services/profileService';
 import { GoogleGIcon } from './Icons';
 
 interface FriendsModalProps {
@@ -51,6 +51,13 @@ export function FriendsModal({
     }
   };
 
+  const handleRemoveFriend = async (friendUid: string) => {
+    const next = await removeFriend(profile, friendUid);
+    onProfileChange(next);
+    setStatus({ kind: 'info', text: 'החבר הוסר מהרשימה.' });
+    await loadBoard(next);
+  };
+
   const handleCopyCode = async () => {
     try {
       await navigator.clipboard.writeText(profile.friendCode);
@@ -83,7 +90,12 @@ export function FriendsModal({
             <span className="friend-code-val" id="my-friend-code">
               {profile.friendCode}
             </span>
-            <button type="button" className="btn-secondary" style={{ padding: '4px 10px', fontSize: '0.74rem' }} onClick={handleCopyCode}>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: '4px 10px', fontSize: '0.74rem' }}
+              onClick={handleCopyCode}
+            >
               {copied ? 'הועתק!' : 'העתק'}
             </button>
           </div>
@@ -108,8 +120,13 @@ export function FriendsModal({
         {status && <div className={`status-banner ${status.kind}`}>{status.text}</div>}
 
         {profile.isGuest && (
-          <div className="status-banner info" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <span style={{ textAlign: 'right' }}>התחברו עם Google כדי לסנכרן שיאים עם חברים אמיתיים בענן!</span>
+          <div
+            className="status-banner info"
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+          >
+            <span style={{ textAlign: 'right' }}>
+              התחברו עם Google כדי לסנכרן שיאים עם חברים אמיתיים בענן!
+            </span>
             <button
               type="button"
               id="friends-google-btn"
@@ -132,6 +149,7 @@ export function FriendsModal({
             entries.map((entry, idx) => {
               const rank = idx + 1;
               const badges = getEquippedBadges(entry.equipped);
+              const canRemove = !entry.isCurrentUser && profile.friends.includes(entry.uid);
               return (
                 <div
                   key={entry.uid}
@@ -145,7 +163,28 @@ export function FriendsModal({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                       <span className="lb-handle">@{entry.username}</span>
                       {entry.isCurrentUser && (
-                        <span style={{ fontSize: '0.66rem', fontWeight: 900, color: '#b45309' }}>(אתה)</span>
+                        <span style={{ fontSize: '0.66rem', fontWeight: 900, color: '#b45309' }}>
+                          (אתה)
+                        </span>
+                      )}
+                      {canRemove && (
+                        <button
+                          type="button"
+                          id={`remove-friend-${entry.username}`}
+                          aria-label={`הסר את ${entry.username}`}
+                          onClick={() => void handleRemoveFriend(entry.uid)}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: '#94a3b8',
+                            cursor: 'pointer',
+                            fontWeight: 900,
+                            fontSize: '0.78rem',
+                            padding: '0 3px',
+                          }}
+                        >
+                          ✕
+                        </button>
                       )}
                     </div>
                     <div className="lb-sub">

@@ -186,6 +186,10 @@ export function drawAnimatedLeroy(
   if (player.crashProgress > 0) {
     ctx.rotate(player.crashProgress * -0.92);
     ctx.translate(0, Math.sin(player.crashProgress * Math.PI) * -36 * scale);
+  } else if (player.celebrateTimer > 0) {
+    const cWave = Math.sin(player.celebrateTimer * 22);
+    ctx.rotate(cWave * 0.09);
+    ctx.translate(0, -Math.abs(cWave) * 14 * scale);
   }
 
   // Bean Jet Turbo golden-cyan aura behind Leroy
@@ -736,5 +740,45 @@ export function drawShopPreviewLeroy(
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+  }
+
+  // Preview celebratory effect bursts in Shop!
+  if (equipped.effect) {
+    const cycle = (time * 0.85) % 1;
+    const burstColors =
+      equipped.effect === 'fx_confetti'
+        ? ['#ec4899', '#facc15', '#38bdf8', '#22c55e', '#f97316']
+        : equipped.effect === 'fx_fireworks'
+          ? ['#fef08a', '#818cf8', '#22d3ee', '#f472b6']
+          : ['#facc15', '#fde68a', '#d97706', '#ffffff'];
+    for (let i = 0; i < 14; i++) {
+      const angle = (i / 14) * Math.PI * 2 + (equipped.effect === 'fx_confetti' ? 0.3 : 0);
+      const dist = cycle * Math.min(width, height) * (equipped.effect === 'fx_fireworks' ? 0.44 : 0.38);
+      const px = width * 0.5 + Math.cos(angle) * dist;
+      const py = height * 0.36 + Math.sin(angle) * dist + cycle * cycle * 26;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - cycle);
+      ctx.translate(px, py);
+      ctx.rotate(angle + cycle * 4);
+      ctx.fillStyle = burstColors[i % burstColors.length];
+      if (equipped.effect === 'fx_confetti') {
+        ctx.fillRect(-5, -3, 10, 6);
+      } else if (equipped.effect === 'fx_fireworks') {
+        ctx.beginPath();
+        for (let k = 0; k < 10; k++) {
+          const r = k % 2 === 0 ? 7 : 3;
+          const a = (k * Math.PI) / 5;
+          if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   }
 }

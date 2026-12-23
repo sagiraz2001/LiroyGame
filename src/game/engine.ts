@@ -465,6 +465,7 @@ export class GameEngine {
         '#78350f',
         1.14
       );
+      this.spawnCelebrationEffect(pPos.x, pPos.y);
     }
 
     if (this.bufferedAction) {
@@ -707,6 +708,7 @@ export class GameEngine {
         this.player.rodWhip = 1.0;
         this.sound.playFish();
         this.spawnBurst(pos.x, pos.y, 20, ['#38bdf8', '#bae6fd', '#0284c7', '#facc15'], 'drop');
+        this.spawnCelebrationEffect(pos.x, pos.y);
         this.addFloatingText(`תפסת דג! \u200E+${pts}`, pos.x, pos.y - 24, '#7dd3fc', '#0c4a6e', 1.18);
         break;
       }
@@ -773,6 +775,7 @@ export class GameEngine {
     const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.8);
     this.addFloatingText('טורבו שעועית!', pPos.x, pPos.y - 26, '#fef08a', '#0f2942', 1.38);
     this.spawnBurst(pPos.x, pPos.y + 30, 26, ['#22d3ee', '#fef08a', '#86efac', '#ffffff'], 'bubble');
+    this.spawnCelebrationEffect(pPos.x, pPos.y);
   }
 
   private handleObstacleImpact(o: ObstacleEntity, proj: ReturnType<typeof computeProjection>): void {
@@ -807,6 +810,7 @@ export class GameEngine {
       this.shakeMagnitude = Math.max(this.shakeMagnitude, 14);
       this.sound.playShieldBreak();
       this.spawnBurst(pos.x, pos.y, 24, ['#fde68a', '#f59e0b', '#d98a3f', '#fffbeb'], 'rect');
+      this.spawnCelebrationEffect(pos.x, pos.y);
       this.addFloatingText('ניגבת את המכשול!', pos.x, pos.y - 34, '#fef08a', '#78350f', 1.28);
       this.emitHud(true);
       return;
@@ -900,6 +904,20 @@ export class GameEngine {
       rotation: Math.random() * Math.PI * 2,
       vRot: (Math.random() - 0.5) * 6,
     });
+  }
+
+  private spawnCelebrationEffect(x: number, y: number): void {
+    const fx = this.equippedGear.effect;
+    if (!fx) return;
+    this.player.celebrateTimer = 0.45;
+    if (fx === 'fx_confetti') {
+      this.spawnBurst(x, y - 24, 24, ['#ec4899', '#facc15', '#38bdf8', '#22c55e', '#f97316'], 'rect');
+    } else if (fx === 'fx_fireworks') {
+      this.spawnBurst(x, y - 34, 26, ['#fef08a', '#818cf8', '#22d3ee', '#f472b6', '#ffffff'], 'star');
+    } else if (fx === 'fx_hummus_party') {
+      this.spawnBurst(x, y - 20, 22, ['#facc15', '#fde68a', '#d97706', '#fef3c7'], 'circle');
+      this.spawnBurst(x, y - 42, 12, ['#fef08a', '#f59e0b'], 'star');
+    }
   }
 
   private spawnTurboJetParticle(): void {

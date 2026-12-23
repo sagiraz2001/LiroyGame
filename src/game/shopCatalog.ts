@@ -1,4 +1,4 @@
-export type ShopCategory = 'hat' | 'glasses' | 'vest' | 'rod' | 'trail';
+export type ShopCategory = 'hat' | 'glasses' | 'vest' | 'rod' | 'trail' | 'effect';
 
 export type EquippedGear = Partial<Record<ShopCategory, string>>;
 
@@ -18,6 +18,7 @@ export const SHOP_CATEGORIES: ReadonlyArray<{ id: ShopCategory; label: string; e
   { id: 'vest', label: 'אפודים', emoji: '🦺' },
   { id: 'rod', label: 'חכות', emoji: '🎣' },
   { id: 'trail', label: 'שובלים', emoji: '✨' },
+  { id: 'effect', label: 'חגיגות', emoji: '🎉' },
 ] as const;
 
 export const SHOP_ITEMS: readonly ShopItem[] = [
@@ -182,6 +183,35 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     price: 340,
     badgeEmoji: '🌠',
     accentColor: '#8b5cf6',
+  },
+
+  // Celebratory Effects
+  {
+    id: 'fx_confetti',
+    category: 'effect',
+    name: 'פיצוץ קונפטי',
+    description: 'מטח קונפטי צבעוני בכל דג, מגן ו-100 מ׳!',
+    price: 100,
+    badgeEmoji: '🎊',
+    accentColor: '#ec4899',
+  },
+  {
+    id: 'fx_fireworks',
+    category: 'effect',
+    name: 'זיקוקי מזח',
+    description: 'כוכבי זיקוק מנצנצים בתפיסות ובטורבו',
+    price: 210,
+    badgeEmoji: '🎆',
+    accentColor: '#6366f1',
+  },
+  {
+    id: 'fx_hummus_party',
+    category: 'effect',
+    name: 'מסיבת חומוס!',
+    description: 'חגיגת גרגירי זהב וקפיצת ניצחון על המזח',
+    price: 300,
+    badgeEmoji: '🎉',
+    accentColor: '#f59e0b',
   },
 ] as const;
 

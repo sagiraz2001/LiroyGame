@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { initAnalytics } from './firebase';
 import { createPlaceholderAssets, GameAssets, loadGameAssets } from './game/assets';
 import { SoundEngine } from './game/audio';
 import { GameEngine } from './game/engine';
@@ -72,8 +73,9 @@ export function App() {
 
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
-  // Subscribe to Firebase Auth & localStorage profile
+  // Initialize Analytics safely (no-op on localhost/SSR) and subscribe to Auth state
   useEffect(() => {
+    void initAnalytics();
     const unsubscribe = subscribeAuthState((nextProfile) => {
       setProfile(nextProfile);
       engineRef.current?.syncProfile({
@@ -82,6 +84,9 @@ export function App() {
         coinsBalance: nextProfile.coinsBalance,
         equipped: nextProfile.equipped,
       });
+      if (!nextProfile.isGuest && nextProfile.needsUsernameSetup) {
+        setActiveModal('profile');
+      }
     });
     return unsubscribe;
   }, []);
@@ -372,6 +377,7 @@ export function App() {
             setAuthNotice(null);
             setActiveModal('profile');
           }}
+          onGoogleSignIn={handleGoogleSignIn}
           onToggleMute={handleToggleMute}
         />
       )}

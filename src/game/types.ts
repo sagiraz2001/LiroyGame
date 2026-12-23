@@ -229,6 +229,8 @@ export interface PlayerProfile {
   displayName: string;
   photoURL: string | null;
   username: string;
+  usernameLower: string;
+  needsUsernameSetup?: boolean;
   friendCode: string;
   highScore: number;
   bestDistance: number;

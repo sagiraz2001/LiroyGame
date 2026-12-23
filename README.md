@@ -4,23 +4,23 @@
 
 - **אתר חי (Cloudflare Workers):** https://liroygame.razzsagi2001.workers.dev
 
-## מה חדש בגרסה 2
-- **Google Auth, פרופילים וטבלת חברים (`src/services/firebase.ts`, `src/components/FriendsModal.tsx`):**
-  - התחברות עם Google (Firebase Auth) וסנכרון ענן ב-Firestore של `highScore`, `bestDistance`, `coinsBalance`, `ownedItems`, `equipped`, ו-`username` ייחודי.
-  - Fallback מלא למצב אורח (`localStorage`) כשאין משתני סביבה מוגדרים, כך שהמשחק לעולם לא נשבר.
-  - מסך **חברים ושיאים** עם קוד חבר (`LR-XXXX`), חיפוש/הוספת חברים לפי `@username` והשוואה צד-לצד כולל סמלי הציוד הלבוש.
+## פיצ׳רים עיקריים
+- **Firebase Auth, Firestore & Analytics (`src/firebase.ts`, `src/services/profileService.ts`):**
+  - מחובר לפרויקט `leroygame-6fde0` כברירת מחדל (עם תמיכה מלאה ב-overrides דרך משתני סביבה `VITE_FIREBASE_*`).
+  - Google Sign-In עם Fallback מלא למצב אורח (`localStorage`) כך שהמשחק תמיד עובד גם אופליין.
+  - שמירת `username` ייחודי ב-`usernames/{usernameLower}` (`{ uid, username }`) ופרופיל מלא ב-`users/{uid}` (`username`, `usernameLower`, `highScore`, `bestDistance`, `coinsBalance`, `ownedItems`, `equippedItems`, `friends`, `updatedAt`).
+  - מסך **חברים ושיאים** עם חיפוש/הוספה והסרה של חברים לפי `@username` או קוד חבר (`LR-XXXX`) והשוואה צד-לצד כולל סמלי הציוד הלבוש.
 - **אנימציית דמות מפרקית (`src/game/animation.ts`):**
-  - פירוק אוטומטי ל-3 שכבות (רגליים, פלג גוף עליון + חכה, ראש) עם מצבי `idle`, `run`, `jump`, `fall`, `slide`, `hit`, `turbo`, חוט דיג ומצוף דינמיים, תנועת מזח ואפקט זום בטורבו.
+  - פירוק אוטומטי ל-3 שכבות (רגליים, פלג גוף עליון + חכה, ראש) עם מצבי `idle`, `run`, `jump`, `fall`, `slide`, `hit`, `turbo`, חוט דיג ומצוף דינמיים, תנועת מזח, גלים וזום דינמי בטורבו.
 - **פיזיקת קפיצה חדה וגבוהה:**
   - כבידה א-סימטרית (עלייה חדה, ירידה חזקה יותר), Coyote Time (`85ms`), Input Buffering (`130ms`), נחיתה מהירה (Fast-Fall) בהחלקה למטה באוויר, ומרווחי פגיעה סלחניים.
 - **רמת קושי הדרגתית:**
   - התחלה רגועה ואיטית למשך 10–15 השניות הראשונות והסלמה חלקה ב-3 שלבים תוך שמירה קפדנית על נתיב פתוח אחד לפחות בכל שורה.
 - **כלכלת מטבעות והחנות של לירוי (`src/game/shopCatalog.ts`, `src/components/ShopModal.tsx`):**
-  - מטבעות מסתובבים בתלת-ממד על המסלול, בונוס מטבעות על תפיסת דג באוויר וכל `100 מ׳`.
-  - 17 פריטי לבוש ושובלים לרכישה והלבשה מידית עם תצוגה מקדימה חיה של לירוי!
+  - 20 פריטים ב-6 קטגוריות: כובעים, משקפיים, אפודים, חכות, שובלים ו**חגיגות** (קונפטי, זיקוקים ומסיבת חומוס!), עם תצוגה מקדימה חיה של לירוי והלבשה מידית.
 
-## הגדרת Firebase (Google Auth + Firestore)
-העתיקו את `.env.example` ל-`.env.local` (או הגדירו את אותם משתנים ב-Cloudflare Workers / Builds):
+## הגדרת Firebase (Overrides אופציונליים)
+`src/firebase.ts` כבר כולל את הגדרות ה-Web App של `leroygame-6fde0`. כדי לדרוס אותן מקומית או ב-Cloudflare Workers, העתיקו את `.env.example` ל-`.env.local`:
 ```env
 VITE_FIREBASE_API_KEY=...
 VITE_FIREBASE_AUTH_DOMAIN=...
@@ -28,10 +28,9 @@ VITE_FIREBASE_PROJECT_ID=...
 VITE_FIREBASE_STORAGE_BUCKET=...
 VITE_FIREBASE_MESSAGING_SENDER_ID=...
 VITE_FIREBASE_APP_ID=...
+VITE_FIREBASE_MEASUREMENT_ID=...
 ```
-מומלץ להגדיר ב-Firebase Console:
-- Authentication → Sign-in method → **Google** (וגם להוסיף את `liroygame.razzsagi2001.workers.dev` ל-Authorized domains).
-- Firestore Database עם Collections: `users/{uid}` ו-`usernames/{handle}`.
+> **חשוב ב-Firebase Console:** הפעילו **Google** תחת Authentication → Sign-in method והוסיפו את `liroygame.razzsagi2001.workers.dev` תחת **Authorized domains**.
 
 ## הרצה מקומית ובנייה
 ```bash
