@@ -1,0 +1,27 @@
+{
+  "name": "לירוי ראן: מרוץ החומוס והדגים",
+  "short_name": "לירוי ראן",
+  "description": "משחק ריצה אינסופי מצחיק ומהיר עם לירוי על המזח — אוספים חומוס, בננות, חצילים, שעועית ודגים!",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0284c7",
+  "theme_color": "#0ea5e9",
+  "icons": [
+    {
+      "src": "/assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
