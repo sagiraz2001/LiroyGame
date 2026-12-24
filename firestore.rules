@@ -24,12 +24,10 @@ service cloud.firestore {
     }
 
     // Unique lowercase username reservations: usernames/{usernameLower} -> { uid, username }
+    // Uses create + delete only (no update) so ownership transfers/updates are strictly atomic.
     match /usernames/{uname} {
       allow read: if isSignedIn();
       allow create: if isSignedIn()
-        && isValidUsername(uname, request.resource.data);
-      allow update: if isSignedIn()
-        && resource.data.uid == request.auth.uid
         && isValidUsername(uname, request.resource.data);
       allow delete: if isSignedIn()
         && resource.data.uid == request.auth.uid;

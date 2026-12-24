@@ -385,6 +385,7 @@ export class GameEngine {
         p.squashY = 1.24;
         p.rodWhip = 0.7;
         this.sound.playJump();
+        this.triggerHaptic(12);
         this.spawnDustBurst(0.65);
         return true;
       }
@@ -845,12 +846,23 @@ export class GameEngine {
     this.emitHud(true);
   }
 
+  private triggerHaptic(pattern: number | number[]): void {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch {
+      // ignore on unsupported devices
+    }
+  }
+
   private activateFever(fxX: number, fxY: number): void {
     this.feverDuration = 5.0 + (this.upgrades.upg_turbo ?? 0) * 0.5;
     this.feverTimer = this.feverDuration;
     this.feverProgress = 1;
     this.shakeMagnitude = Math.max(this.shakeMagnitude, 10);
     this.sound.playFever();
+    this.triggerHaptic([18, 30, 24]);
     this.addFloatingText('🔥 טירוף חומוס! x3', fxX, fxY - 34, '#fef08a', '#78350f', 1.38);
     this.spawnBurst(fxX, fxY, 26, ['#facc15', '#22d3ee', '#fde047', '#ffffff'], 'star');
     this.spawnCelebrationEffect(fxX, fxY);
@@ -863,6 +875,7 @@ export class GameEngine {
     this.player.turboDuration = turboDur;
     this.shakeMagnitude = Math.max(this.shakeMagnitude, 11);
     this.sound.playTurboStart();
+    this.triggerHaptic([20, 25, 30]);
     const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
     const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.8);
     this.addFloatingText('טורבו שעועית!', pPos.x, pPos.y - 26, '#fef08a', '#0f2942', 1.38);
@@ -884,6 +897,7 @@ export class GameEngine {
       this.bonusScore += pts;
       this.shakeMagnitude = Math.max(this.shakeMagnitude, 8);
       this.sound.playTurboSmash();
+      this.triggerHaptic(18);
       this.spawnBurst(pos.x, pos.y, 18, ['#d98a3f', '#7c4a1d', '#fef08a', '#22d3ee'], 'rect');
       this.addFloatingText(`בום! \u200E+${pts}`, pos.x, pos.y - 24, '#fef08a', '#0f2942', 1.18);
       return;
@@ -903,6 +917,7 @@ export class GameEngine {
       this.player.hitTimer = 0.25;
       this.shakeMagnitude = Math.max(this.shakeMagnitude, 14);
       this.sound.playShieldBreak();
+      this.triggerHaptic([35, 30, 25]);
       this.spawnBurst(pos.x, pos.y, 24, ['#fde68a', '#f59e0b', '#d98a3f', '#fffbeb'], 'rect');
       this.spawnCelebrationEffect(pos.x, pos.y);
       this.addFloatingText('ניגבת את המכשול!', pos.x, pos.y - 34, '#fef08a', '#78350f', 1.28);
@@ -910,6 +925,7 @@ export class GameEngine {
       return;
     }
 
+    this.triggerHaptic([55, 35, 70]);
     this.triggerGameOver(pos.x, pos.y);
   }
 

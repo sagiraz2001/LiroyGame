@@ -232,7 +232,15 @@ export function ShopModal({
                           aria-label={isPreviewing ? `עצור תצוגה של ${item.name}` : `נגן תצוגה של ${item.name}`}
                           title={isPreviewing ? 'עצור' : 'השמע טעימה'}
                         >
-                          {isPreviewing ? '⏹' : '▶'}
+                          {isPreviewing ? (
+                            <span className="eq-bars" aria-hidden="true">
+                              <span />
+                              <span />
+                              <span />
+                            </span>
+                          ) : (
+                            '▶'
+                          )}
                         </button>
                       )}
 

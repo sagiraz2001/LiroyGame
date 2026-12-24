@@ -10,6 +10,10 @@ interface StartScreenProps {
   muted: boolean;
   musicMuted: boolean;
   hasClaimableMissions: boolean;
+  showInstallHint: boolean;
+  installHintText: string;
+  onTriggerInstall: () => void;
+  onDismissInstallHint: () => void;
   onStart: () => void;
   onOpenShop: () => void;
   onOpenFriends: () => void;
@@ -28,6 +32,10 @@ export function StartScreen({
   muted,
   musicMuted,
   hasClaimableMissions,
+  showInstallHint,
+  installHintText,
+  onTriggerInstall,
+  onDismissInstallHint,
   onStart,
   onOpenShop,
   onOpenFriends,
@@ -57,8 +65,13 @@ export function StartScreen({
                 (profile.username[0] ?? 'ל').toUpperCase()
               )}
             </span>
-            <span className="profile-chip-label">
-              {profile.isGuest ? `@${profile.username}` : `☁️ @${profile.username}`}
+            {!profile.isGuest && (
+              <span className="profile-cloud-dot" aria-hidden="true">
+                ☁️
+              </span>
+            )}
+            <span className="profile-chip-label" dir="ltr">
+              @{profile.username}
             </span>
           </button>
 
@@ -113,6 +126,29 @@ export function StartScreen({
       </div>
 
       <div className="start-main">
+        {showInstallHint && (
+          <div className="pwa-install-banner" id="pwa-install-banner" role="region" aria-label="התקן כאפליקציה">
+            <button
+              type="button"
+              id="pwa-install-action-btn"
+              className="pwa-install-main"
+              onClick={onTriggerInstall}
+            >
+              <span>📲</span>
+              <span>התקן כאפליקציה: {installHintText}</span>
+            </button>
+            <button
+              type="button"
+              id="pwa-install-dismiss-btn"
+              className="pwa-install-close"
+              onClick={onDismissInstallHint}
+              aria-label="הסתר הצעת התקנה"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
         <div className="splash-wrap">
           <div className="splash-frame">
             {!imgError ? (
@@ -120,11 +156,15 @@ export function StartScreen({
                 src={splashUrl}
                 alt="לירוי בסירת דייג עם חומוס, בננות, שעועית ודג חציל"
                 className="splash-img"
+                width={310}
+                height={213}
                 onError={() => setImgError(true)}
               />
             ) : (
               <div className="splash-fallback">
-                <span style={{ fontSize: '2.4rem' }} aria-hidden="true">🎣</span>
+                <span style={{ fontSize: '2.4rem' }} aria-hidden="true">
+                  🎣
+                </span>
                 <span>לירוי ראן!</span>
               </div>
             )}
@@ -204,9 +244,9 @@ export function StartScreen({
       </div>
 
       <div className="controls-strip" aria-hidden="true">
-        <span>📱 החלקה לצדדים / למעלה / למטה</span>
-        <span>•</span>
-        <span>⌨️ חצים / WASD / רווח</span>
+        <span>📱 החלקה לצדדים • קפיצה • החלקה למטה</span>
+        <span className="controls-desktop-only">•</span>
+        <span className="controls-desktop-only">⌨️ חצים / WASD / רווח</span>
       </div>
     </section>
   );

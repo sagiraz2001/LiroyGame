@@ -218,7 +218,11 @@ export class SoundEngine {
         this.ctx = new Ctor();
       }
       if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+        void this.ctx.resume().then(() => {
+          if (this.ctx && (this.musicPlaying || this.previewingTrackId)) {
+            this.nextNoteTime = this.ctx.currentTime + 0.04;
+          }
+        });
       }
       if (!this.unlocked && this.ctx) {
         const buffer = this.ctx.createBuffer(1, 1, 22050);
@@ -261,6 +265,13 @@ export class SoundEngine {
     this.previewingTrackId = trackId;
     this.currentStep = 0;
     if (this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().then(() => {
+          if (this.ctx && this.previewingTrackId === trackId) {
+            this.nextNoteTime = this.ctx.currentTime + 0.04;
+          }
+        });
+      }
       this.nextNoteTime = this.ctx.currentTime + 0.04;
     }
     this.ensureSchedulerRunning();

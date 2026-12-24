@@ -33,6 +33,7 @@ import {
   claimMissionInProfile,
   ensureTodayMissions,
 } from './missionsService';
+import { evaluateAchievements } from './achievementsService';
 
 const PROFILE_STORAGE_KEY = 'liroy_run_profile_v2';
 const LEGACY_HIGH_SCORE_KEY = 'liroy_run_highscore';
@@ -255,6 +256,11 @@ export function loadLocalProfile(): PlayerProfile {
       equipped,
       upgrades: sanitizeUpgrades(parsed.upgrades),
       dailyMissions: ensureTodayMissions(parsed.dailyMissions),
+      totalHummus: Math.max(0, Number(parsed.totalHummus) || 0),
+      totalFish: Math.max(0, Number(parsed.totalFish) || 0),
+      unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
+        ? Array.from(new Set(parsed.unlockedAchievements.filter((x): x is string => typeof x === 'string')))
+        : [],
       friends: Array.isArray(parsed.friends)
         ? Array.from(new Set(parsed.friends.filter((x): x is string => typeof x === 'string')))
         : [],
@@ -320,6 +326,9 @@ async function syncProfileToFirestore(profile: PlayerProfile): Promise<void> {
         equippedItems: profile.equipped,
         upgrades: profile.upgrades,
         dailyMissions: profile.dailyMissions,
+        totalHummus: profile.totalHummus ?? 0,
+        totalFish: profile.totalFish ?? 0,
+        unlockedAchievements: profile.unlockedAchievements ?? [],
         friends: profile.friends,
         updatedAt: now,
       },
@@ -339,8 +348,11 @@ async function tryReserveUsernameSilently(uid: string, desired: string): Promise
     await runTransaction(db, async (tx) => {
       const ref = doc(db, 'usernames', check.usernameLower);
       const snap = await tx.get(ref);
-      if (snap.exists() && snap.data()?.uid !== uid) {
-        throw new Error('TAKEN');
+      if (snap.exists()) {
+        if (snap.data()?.uid !== uid) {
+          throw new Error('TAKEN');
+        }
+        return;
       }
       tx.set(ref, { uid, username: check.username });
     });
@@ -592,7 +604,11 @@ export async function updateUsername(
   const { username, usernameLower } = check;
 
   if (!profile.isGuest && isFirebaseConfigured) {
-    const uid = auth.currentUser?.uid ?? profile.uid;
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      return { ok: false, error: 'פג תוקף ההתחברות. התחברו מחדש עם Google.' };
+    }
+    const uid = currentUser.uid;
     const prevLower = profile.usernameLower ? profile.usernameLower.trim().toLowerCase() : '';
 
     try {
@@ -611,7 +627,10 @@ export async function updateUsername(
         }
 
         // 2. ALL WRITES AFTER READS
-        tx.set(newRef, { uid, username });
+        // Only execute `create` when the handle doc doesn't exist yet (never `update` usernames/{uname})
+        if (!newSnap.exists()) {
+          tx.set(newRef, { uid, username });
+        }
 
         if (oldRef && oldSnap && oldSnap.exists() && oldSnap.data()?.uid === uid) {
           tx.delete(oldRef);
@@ -622,6 +641,7 @@ export async function updateUsername(
           tx.set(
             userRef,
             {
+              uid,
               username,
               usernameLower,
               updatedAt: now,
@@ -643,6 +663,8 @@ export async function updateUsername(
               coinsBalance: profile.coinsBalance,
               ownedItems: profile.ownedItems,
               equippedItems: profile.equipped,
+              upgrades: profile.upgrades,
+              dailyMissions: profile.dailyMissions,
               friends: profile.friends,
               updatedAt: now,
             },
@@ -694,7 +716,7 @@ export async function updateUsername(
 }
 
 export function recordRunToProfile(profile: PlayerProfile, stats: RunStats): PlayerProfile {
-  const updated: PlayerProfile = {
+  const baseUpdated: PlayerProfile = {
     ...profile,
     highScore: Math.max(profile.highScore, stats.score),
     bestDistance: Math.max(profile.bestDistance, stats.distance),
@@ -702,6 +724,7 @@ export function recordRunToProfile(profile: PlayerProfile, stats: RunStats): Pla
     dailyMissions: applyRunToMissions(profile.dailyMissions, stats),
     lastUpdated: Date.now(),
   };
+  const { profile: updated } = evaluateAchievements(baseUpdated, stats);
   saveLocalProfile(updated);
   void syncProfileToFirestore(updated);
   return updated;
@@ -736,7 +759,7 @@ export function purchaseShopItem(
     return { ok: false, error: 'אין מספיק מטבעות — רוצו לאסוף עוד!' };
   }
 
-  const updated: PlayerProfile = {
+  const baseUpdated: PlayerProfile = {
     ...profile,
     coinsBalance: profile.coinsBalance - item.price,
     ownedItems: [...profile.ownedItems, item.id],
@@ -746,6 +769,7 @@ export function purchaseShopItem(
     },
     lastUpdated: Date.now(),
   };
+  const { profile: updated } = evaluateAchievements(baseUpdated);
   saveLocalProfile(updated);
   void syncProfileToFirestore(updated);
   return { ok: true, profile: updated };
@@ -848,7 +872,16 @@ export async function addFriendByQuery(
   }
 
   const upperCode = trimmed.toUpperCase();
-  const handleLower = normalizeUsername(trimmed);
+  const isFriendCode = /^LR-[A-Z0-9]{4}$/.test(upperCode);
+  const handleCheck = validateUsername(trimmed);
+  const handleLower = handleCheck.usernameLower;
+
+  if (!isFriendCode && !handleCheck.valid) {
+    return {
+      ok: false,
+      error: 'הקלידו שם משתמש תקין (3–16 תווים באנגלית/מספרים) או קוד LR-XXXX',
+    };
+  }
 
   if (handleLower === profile.usernameLower || upperCode === profile.friendCode) {
     return { ok: false, error: 'אי אפשר להוסיף את עצמכם 😉' };

@@ -39,7 +39,7 @@ export function ProfileModal({
       setHandleInput(res.profile.username);
       setFeedback({
         kind: 'success',
-        text: `שם המשתמש נשמר: \u200E@${res.profile.username}!`,
+        text: `שם המשתמש נשמר: @${res.profile.username}!`,
       });
     } else {
       setFeedback({ kind: 'error', text: res.error });
@@ -69,17 +69,22 @@ export function ProfileModal({
         )}
 
         <div className="profile-hero">
-          <div className="profile-avatar-lg">
-            {profile.photoURL ? (
-              <img src={profile.photoURL} alt="" />
-            ) : (
-              (profile.username[0] ?? 'ל').toUpperCase()
-            )}
+          <div className="profile-avatar-ring">
+            <div className="profile-avatar-circle">
+              {profile.photoURL ? (
+                <img src={profile.photoURL} alt="" />
+              ) : (
+                (profile.username[0] ?? 'ל').toUpperCase()
+              )}
+            </div>
           </div>
-          <div style={{ fontWeight: 900, fontSize: '1.05rem', color: 'var(--ink-navy)' }}>
-            {profile.displayName}
+          <div className="profile-identity-title">{profile.displayName}</div>
+          <div className="profile-identity-handle">
+            <span dir="ltr" className="bidi-handle">
+              @{profile.username}
+            </span>
           </div>
-          <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#0369a1' }}>
+          <div className="profile-identity-sub">
             {profile.isGuest
               ? 'שמור מקומית · התחבר עם Google לסנכרון ענן'
               : `☁️ מחובר לענן (${profile.email ?? 'Firebase'})`}
@@ -93,7 +98,7 @@ export function ProfileModal({
           </div>
           <div className="stat-box">
             <span className="stat-label">מרחק שיא</span>
-            <span className="stat-value">{profile.bestDistance}m</span>
+            <span className="stat-value">{profile.bestDistance} מ׳</span>
           </div>
           <div className="stat-box coins">
             <span className="stat-label">מטבעות</span>
@@ -101,23 +106,28 @@ export function ProfileModal({
           </div>
         </div>
 
-        <form onSubmit={handleSave} style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <form onSubmit={handleSave} className="profile-username-form">
           <label htmlFor="username-input" className="profile-field-label">
             שם משתמש ציבורי (אנגלית/מספרים, <bdi dir="ltr">3–16</bdi> תווים):
           </label>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div className="profile-form">
             <input
               id="username-input"
               type="text"
-              className="text-input"
+              className="profile-input"
               value={handleInput}
               onChange={(e) => setHandleInput(e.target.value)}
               placeholder="LiroyKing"
-              style={{ direction: 'ltr' }}
+              dir="ltr"
               autoCapitalize="none"
               autoCorrect="off"
             />
-            <button type="submit" id="save-username-btn" className="btn-dock accent-sky" disabled={saving}>
+            <button
+              type="submit"
+              id="save-username-btn"
+              className="btn-dock accent-sky compact-btn"
+              disabled={saving}
+            >
               {saving ? 'שומר...' : 'שמור'}
             </button>
           </div>
@@ -126,7 +136,7 @@ export function ProfileModal({
         {feedback && <div className={`status-banner ${feedback.kind}`}>{feedback.text}</div>}
         {authNotice && <div className="status-banner info">{authNotice}</div>}
 
-        <div className="modal-actions" style={{ marginTop: 2 }}>
+        <div className="modal-actions" style={{ marginTop: 4 }}>
           {profile.isGuest ? (
             <button
               type="button"

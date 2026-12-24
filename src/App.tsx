@@ -5,6 +5,7 @@ import { SoundEngine } from './game/audio';
 import { GameEngine } from './game/engine';
 import { MusicTrackId, UpgradeId } from './game/shopCatalog';
 import { HudSnapshot, InputAction, PlayerProfile, RunStats } from './game/types';
+import { ACHIEVEMENTS } from './services/achievementsService';
 import { hasClaimableMission } from './services/missionsService';
 import {
   claimDailyMission,
@@ -28,6 +29,13 @@ import { ShopModal } from './components/ShopModal';
 import { StartScreen } from './components/StartScreen';
 
 type ActiveModal = 'none' | 'shop' | 'friends' | 'missions' | 'profile';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+const PWA_DISMISS_KEY = 'liroy_pwa_hint_dismissed_v1';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'start',
@@ -73,6 +81,8 @@ export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const soundRef = useRef<SoundEngine | null>(null);
+  const countdownTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const [assets, setAssets] = useState<GameAssets>(() => createPlaceholderAssets());
   const [profile, setProfile] = useState<PlayerProfile>(() => loadLocalProfile());
@@ -86,6 +96,79 @@ export function App() {
 
   const [previewingTrackId, setPreviewingTrackId] = useState<MusicTrackId | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [resumeCountdown, setResumeCountdown] = useState<number | null>(null);
+  const [achievementToast, setAchievementToast] = useState<{
+    icon: string;
+    title: string;
+    reward: number;
+  } | null>(null);
+  const [deferredInstall, setDeferredInstall] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installHintDismissed, setInstallHintDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(PWA_DISMISS_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const isStandalone =
+    typeof window !== 'undefined' &&
+    (window.matchMedia('(display-mode: standalone)').matches ||
+      Boolean((window.navigator as { standalone?: boolean }).standalone));
+  const isIosBrowser =
+    typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const isMobileBrowser =
+    typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+  const showInstallHint =
+    !isStandalone && !installHintDismissed && (Boolean(deferredInstall) || isMobileBrowser);
+  const installHintText = deferredInstall
+    ? 'לחצו להוספה למסך הבית'
+    : isIosBrowser
+      ? 'לחצו שיתוף ⬆️ ← הוסף למסך הבית'
+      : 'בתפריט הדפדפן ← הוסף למסך הבית';
+
+  const showAchievementToast = (prev: PlayerProfile, next: PlayerProfile) => {
+    const prevSet = new Set(prev.unlockedAchievements ?? []);
+    const newly = ACHIEVEMENTS.filter(
+      (a) => (next.unlockedAchievements ?? []).includes(a.id) && !prevSet.has(a.id)
+    );
+    if (newly.length === 0) return;
+    const first = newly[0];
+    setAchievementToast({ icon: first.icon, title: first.title, reward: first.rewardCoins });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setAchievementToast(null);
+      toastTimerRef.current = null;
+    }, 3600);
+  };
+
+  // Unlock WebAudio on the very first user gesture anywhere (critical for iOS Safari)
+  useEffect(() => {
+    const unlockOnGesture = () => {
+      soundRef.current?.unlock();
+    };
+    window.addEventListener('pointerdown', unlockOnGesture, { once: true, passive: true });
+    window.addEventListener('touchstart', unlockOnGesture, { once: true, passive: true });
+    window.addEventListener('keydown', unlockOnGesture, { once: true, passive: true });
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstall(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnGesture);
+      window.removeEventListener('touchstart', unlockOnGesture);
+      window.removeEventListener('keydown', unlockOnGesture);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      if (countdownTimerRef.current !== null) window.clearInterval(countdownTimerRef.current);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   // Initialize Analytics safely (no-op on localhost/SSR) and subscribe to Auth state
   useEffect(() => {
@@ -128,8 +211,10 @@ export function App() {
     const engine = new GameEngine(canvas, assets, sound, {
       onHudUpdate: (snapshot) => setHud(snapshot),
       onRunComplete: (stats: RunStats) => {
-        const updated = recordRunToProfile(profileRef.current, stats);
+        const prev = profileRef.current;
+        const updated = recordRunToProfile(prev, stats);
         setProfile(updated);
+        showAchievementToast(prev, updated);
       },
       onDebugAddCoins: (amount: number) => {
         const updated = grantDebugCoins(profileRef.current, amount);
@@ -313,7 +398,16 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const clearResumeCountdown = () => {
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+    setResumeCountdown(null);
+  };
+
   const handleStart = () => {
+    clearResumeCountdown();
     soundRef.current?.stopPreview();
     setPreviewingTrackId(null);
     setActiveModal('none');
@@ -332,14 +426,61 @@ export function App() {
   };
 
   const handlePause = () => {
-    engineRef.current?.togglePause();
+    if (hud.phase === 'paused') {
+      handleResumeWithCountdown();
+    } else {
+      clearResumeCountdown();
+      engineRef.current?.togglePause();
+    }
+  };
+
+  const handleResumeWithCountdown = () => {
+    if (countdownTimerRef.current !== null) return;
+    soundRef.current?.unlock();
+    let count = 3;
+    setResumeCountdown(count);
+    countdownTimerRef.current = window.setInterval(() => {
+      count -= 1;
+      if (count <= 0) {
+        clearResumeCountdown();
+        engineRef.current?.togglePause();
+      } else {
+        setResumeCountdown(count);
+      }
+    }, 650);
   };
 
   const handleHome = () => {
+    clearResumeCountdown();
     soundRef.current?.stopPreview();
     setPreviewingTrackId(null);
     setActiveModal('none');
     engineRef.current?.goToStart();
+  };
+
+  const handleTriggerInstall = async () => {
+    if (deferredInstall) {
+      await deferredInstall.prompt();
+      const choice = await deferredInstall.userChoice.catch(() => ({ outcome: 'dismissed' as const }));
+      if (choice.outcome === 'accepted') {
+        setDeferredInstall(null);
+      }
+      return;
+    }
+    setAuthNotice(
+      isIosBrowser
+        ? 'להתקנה באייפון: לחצו על כפתור השיתוף ⬆️ בספארי ובחרו "הוסף למסך הבית".'
+        : 'להתקנה באנדרואיד: פתחו את תפריט הדפדפן (⋮) ובחרו "הוסף למסך הבית".'
+    );
+  };
+
+  const handleDismissInstallHint = () => {
+    setInstallHintDismissed(true);
+    try {
+      localStorage.setItem(PWA_DISMISS_KEY, '1');
+    } catch {
+      // ignore
+    }
   };
 
   const handleGoogleSignIn = async () => {
@@ -364,11 +505,13 @@ export function App() {
   };
 
   const handleBuyItem = (itemId: string): { ok: true } | { ok: false; error: string } => {
-    const res = purchaseShopItem(profileRef.current, itemId);
+    const prev = profileRef.current;
+    const res = purchaseShopItem(prev, itemId);
     if (res.ok) {
       soundRef.current?.unlock();
       soundRef.current?.playBuy();
       setProfile(res.profile);
+      showAchievementToast(prev, res.profile);
       return { ok: true };
     }
     return res;
@@ -424,6 +567,16 @@ export function App() {
         aria-label="לוח המשחק לירוי ראן"
       />
 
+      {achievementToast && (
+        <div className="achievement-toast" id="achievement-toast" role="status">
+          <span className="achievement-toast-icon">{achievementToast.icon}</span>
+          <div className="achievement-toast-text">
+            <strong>הישג נפתח: {achievementToast.title}!</strong>
+            <span>בונוס +{achievementToast.reward} מטבעות 🪙</span>
+          </div>
+        </div>
+      )}
+
       {hud.phase === 'start' && activeModal === 'none' && (
         <StartScreen
           splashUrl={assets.splashUrl}
@@ -433,6 +586,10 @@ export function App() {
           muted={hud.muted}
           musicMuted={hud.musicMuted}
           hasClaimableMissions={claimableMissions}
+          showInstallHint={showInstallHint}
+          installHintText={installHintText}
+          onTriggerInstall={() => void handleTriggerInstall()}
+          onDismissInstallHint={handleDismissInstallHint}
           onStart={handleStart}
           onOpenShop={() => setActiveModal('shop')}
           onOpenFriends={() => setActiveModal('friends')}
@@ -459,8 +616,25 @@ export function App() {
         />
       )}
 
-      {hud.phase === 'paused' && activeModal === 'none' && (
-        <PauseOverlay onResume={handlePause} onRestart={handleStart} onHome={handleHome} />
+      {hud.phase === 'paused' && resumeCountdown === null && activeModal === 'none' && (
+        <PauseOverlay
+          muted={hud.muted}
+          musicMuted={hud.musicMuted}
+          onResume={handleResumeWithCountdown}
+          onRestart={handleStart}
+          onToggleMute={handleToggleMute}
+          onToggleMusicMute={handleToggleMusicMute}
+          onHome={handleHome}
+        />
+      )}
+
+      {resumeCountdown !== null && (
+        <div className="countdown-overlay" id="resume-countdown" role="status" aria-live="assertive">
+          <div className="countdown-number" key={resumeCountdown}>
+            {resumeCountdown}
+          </div>
+          <div className="countdown-label">מתכוננים לרוץ...</div>
+        </div>
       )}
 
       {hud.phase === 'gameover' && activeModal === 'none' && (

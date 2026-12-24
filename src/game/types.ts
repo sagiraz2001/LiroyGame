@@ -269,6 +269,9 @@ export interface PlayerProfile {
   equipped: EquippedGear;
   upgrades: UpgradeLevels;
   dailyMissions?: DailyMissionsState;
+  totalHummus?: number;
+  totalFish?: number;
+  unlockedAchievements?: string[];
   friends: string[]; // friend UIDs (or local handles in guest mode)
   lastUpdated: number;
 }

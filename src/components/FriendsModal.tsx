@@ -68,6 +68,72 @@ export function FriendsModal({
     }
   };
 
+  const myFriendsEntries = entries.filter((e) => !e.isSampleRival);
+  const suggestedEntries = entries.filter((e) => e.isSampleRival);
+
+  const renderRow = (entry: FriendLeaderboardEntry, rank: number) => {
+    const badges = getEquippedBadges(entry.equipped);
+    const canRemove = !entry.isCurrentUser && profile.friends.includes(entry.uid);
+    return (
+      <div
+        key={entry.uid}
+        className={`leader-row ${entry.isCurrentUser ? 'me' : ''}`}
+        id={`lb-row-${entry.username}`}
+      >
+        <div className={`leader-rank ${rank <= 3 ? `r${rank}` : ''}`}>
+          {rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : rank}
+        </div>
+
+        <div className="leader-avatar" aria-hidden="true">
+          {entry.photoURL ? (
+            <img src={entry.photoURL} alt="" />
+          ) : (
+            (entry.username[0] ?? 'ל').toUpperCase()
+          )}
+        </div>
+
+        <div className="leader-info">
+          <div className="leader-name-row">
+            <span className="leader-name">{entry.displayName}</span>
+            {entry.isCurrentUser && <span className="leader-tag me">אתה</span>}
+            {entry.isSampleRival && <span className="leader-tag bot">בוט</span>}
+            {badges.filter((b) => b.id !== 'track_hummus_groove').length > 0 && (
+              <span className="leader-gear" aria-hidden="true">
+                {badges
+                  .filter((b) => b.id !== 'track_hummus_groove')
+                  .slice(0, 3)
+                  .map((b) => b.emoji)
+                  .join(' ')}
+              </span>
+            )}
+          </div>
+          <div className="leader-meta">
+            <span dir="ltr" className="bidi-handle">
+              @{entry.username}
+            </span>
+          </div>
+        </div>
+
+        <div className="leader-score-col">
+          <div className="leader-score">{entry.highScore.toLocaleString('he-IL')}</div>
+          <div className="leader-dist">{entry.bestDistance} מ׳</div>
+        </div>
+
+        {canRemove && (
+          <button
+            type="button"
+            id={`remove-friend-${entry.username}`}
+            className="leader-remove-btn"
+            aria-label={`הסר את ${entry.username}`}
+            onClick={() => void handleRemoveFriend(entry.uid)}
+          >
+            ✕
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="חברים ושיאים">
       <div className="modal-card wide" id="friends-modal">
@@ -85,34 +151,34 @@ export function FriendsModal({
         </div>
 
         <div className="code-chip-row">
-          <span>קוד החבר שלך להזמנה:</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span className="friend-code-val" id="my-friend-code">
+          <span>קוד ההזמנה שלך:</span>
+          <div className="code-chip-actions">
+            <span className="friend-code-val" id="my-friend-code" dir="ltr">
               {profile.friendCode}
             </span>
             <button
               type="button"
-              className="btn-secondary"
-              style={{ padding: '4px 10px', fontSize: '0.74rem' }}
+              id="copy-friend-code-btn"
+              className="btn-secondary compact"
               onClick={handleCopyCode}
             >
-              {copied ? 'הועתק!' : 'העתק'}
+              {copied ? 'הועתק ✓' : 'העתק'}
             </button>
           </div>
         </div>
 
-        <form className="friend-search-form" onSubmit={handleAddFriend}>
+        <form className="friends-search-form" onSubmit={handleAddFriend}>
           <input
             type="text"
             id="friend-search-input"
-            className="text-input"
+            className="friends-input"
             placeholder="@username או קוד LR-XXXX"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoCapitalize="none"
             autoCorrect="off"
           />
-          <button type="submit" id="add-friend-btn" className="btn-dock accent-sky">
+          <button type="submit" id="add-friend-btn" className="btn-dock accent-sky compact-btn">
             הוסף
           </button>
         </form>
@@ -120,18 +186,12 @@ export function FriendsModal({
         {status && <div className={`status-banner ${status.kind}`}>{status.text}</div>}
 
         {profile.isGuest && (
-          <div
-            className="status-banner info"
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
-          >
-            <span style={{ textAlign: 'right' }}>
-              התחברו עם Google כדי לסנכרן שיאים עם חברים אמיתיים בענן!
-            </span>
+          <div className="status-banner info sync-banner">
+            <span>התחברו עם Google כדי לסנכרן שיאים עם חברים אמיתיים!</span>
             <button
               type="button"
               id="friends-google-btn"
-              className="btn-google"
-              style={{ padding: '6px 10px', fontSize: '0.76rem', flexShrink: 0 }}
+              className="btn-google compact"
               onClick={() => void onGoogleSignIn()}
             >
               <GoogleGIcon />
@@ -142,67 +202,23 @@ export function FriendsModal({
 
         <div className="leaderboard-list" aria-label="השוואת חברים">
           {loading ? (
-            <div className="modal-subtitle" style={{ padding: 14 }}>
+            <div className="modal-subtitle" style={{ padding: 14, textAlign: 'center' }}>
               טוען את הטבלה מהמזח...
             </div>
           ) : (
-            entries.map((entry, idx) => {
-              const rank = idx + 1;
-              const badges = getEquippedBadges(entry.equipped);
-              const canRemove = !entry.isCurrentUser && profile.friends.includes(entry.uid);
-              return (
-                <div
-                  key={entry.uid}
-                  className={`leaderboard-row ${entry.isCurrentUser ? 'me' : ''}`}
-                  id={`lb-row-${entry.username}`}
-                >
-                  <div className={`rank-badge ${rank <= 3 ? `r${rank}` : ''}`}>
-                    {rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : rank}
-                  </div>
-                  <div className="lb-player">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <span className="lb-handle">@{entry.username}</span>
-                      {entry.isCurrentUser && (
-                        <span style={{ fontSize: '0.66rem', fontWeight: 900, color: '#b45309' }}>
-                          (אתה)
-                        </span>
-                      )}
-                      {canRemove && (
-                        <button
-                          type="button"
-                          id={`remove-friend-${entry.username}`}
-                          aria-label={`הסר את ${entry.username}`}
-                          onClick={() => void handleRemoveFriend(entry.uid)}
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            color: '#94a3b8',
-                            cursor: 'pointer',
-                            fontWeight: 900,
-                            fontSize: '0.78rem',
-                            padding: '0 3px',
-                          }}
-                        >
-                          ✕
-                        </button>
-                      )}
-                    </div>
-                    <div className="lb-sub">
-                      <span>{entry.displayName}</span>
-                      {badges.slice(0, 3).map((b) => (
-                        <span key={b.id} className="lb-gear-chip" title={b.name}>
-                          {b.emoji}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="lb-stats">
-                    <div className="lb-score">{entry.highScore.toLocaleString('he-IL')}</div>
-                    <div className="lb-dist">{entry.bestDistance} מ׳</div>
-                  </div>
-                </div>
-              );
-            })
+            <>
+              <div className="lb-section-title">החברים שלי ({myFriendsEntries.length})</div>
+              {myFriendsEntries.map((entry, idx) => renderRow(entry, idx + 1))}
+
+              {suggestedEntries.length > 0 && (
+                <>
+                  <div className="lb-section-title">שחקנים מומלצים</div>
+                  {suggestedEntries.map((entry, idx) =>
+                    renderRow(entry, myFriendsEntries.length + idx + 1)
+                  )}
+                </>
+              )}
+            </>
           )}
         </div>
       </div>
