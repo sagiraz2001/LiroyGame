@@ -18,11 +18,14 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  DEFAULT_TRACK_ID,
   getShopItem,
   getUpgradeDef,
   getUpgradeNextPrice,
+  migrateTrackId,
   type CosmeticSlot,
   type EquippedGear,
+  type MusicTrackId,
   type UpgradeId,
   type UpgradeLevels,
 } from '../game/shopCatalog';
@@ -34,6 +37,7 @@ import {
   ensureTodayMissions,
 } from './missionsService';
 import { evaluateAchievements } from './achievementsService';
+import { applyDailyRewardClaim } from './dailyRewardService';
 
 const PROFILE_STORAGE_KEY = 'liroy_run_profile_v2';
 const LEGACY_HIGH_SCORE_KEY = 'liroy_run_highscore';
@@ -157,6 +161,67 @@ function readLegacyHighScore(): number {
   }
 }
 
+function normalizeMusicState(
+  rawOwnedItems: unknown,
+  rawOwnedTracks: unknown,
+  rawEquipped: EquippedGear,
+  rawSelectedTrack: unknown,
+  rawShuffle: unknown,
+  rawShowLyrics: unknown
+): {
+  ownedItems: string[];
+  ownedTracks: MusicTrackId[];
+  selectedTrack: MusicTrackId;
+  equipped: EquippedGear;
+  shuffleTracks: boolean;
+  showLyricsTicker: boolean;
+} {
+  const ownedSet = new Set<string>([DEFAULT_TRACK_ID]);
+  const trackSet = new Set<MusicTrackId>([DEFAULT_TRACK_ID]);
+
+  if (Array.isArray(rawOwnedItems)) {
+    for (const entry of rawOwnedItems) {
+      if (typeof entry !== 'string') continue;
+      const migrated = migrateTrackId(entry);
+      if (migrated) {
+        ownedSet.add(migrated);
+        trackSet.add(migrated);
+      } else if (!entry.startsWith('track_')) {
+        ownedSet.add(entry);
+      }
+    }
+  }
+
+  if (Array.isArray(rawOwnedTracks)) {
+    for (const entry of rawOwnedTracks) {
+      if (typeof entry !== 'string') continue;
+      const migrated = migrateTrackId(entry);
+      if (migrated) {
+        ownedSet.add(migrated);
+        trackSet.add(migrated);
+      }
+    }
+  }
+
+  const candSelected =
+    (typeof rawSelectedTrack === 'string' ? migrateTrackId(rawSelectedTrack) : null) ??
+    (typeof rawEquipped.music === 'string' ? migrateTrackId(rawEquipped.music) : null) ??
+    DEFAULT_TRACK_ID;
+  const selectedTrack: MusicTrackId = trackSet.has(candSelected) ? candSelected : DEFAULT_TRACK_ID;
+
+  return {
+    ownedItems: Array.from(ownedSet),
+    ownedTracks: Array.from(trackSet),
+    selectedTrack,
+    equipped: {
+      ...rawEquipped,
+      music: selectedTrack,
+    },
+    shuffleTracks: Boolean(rawShuffle),
+    showLyricsTicker: rawShowLyrics !== false,
+  };
+}
+
 export function createGuestProfile(): PlayerProfile {
   const suffix = randomChars(4, '0123456789');
   const code = `LR-${randomChars(4)}`;
@@ -174,10 +239,15 @@ export function createGuestProfile(): PlayerProfile {
     highScore: readLegacyHighScore(),
     bestDistance: 0,
     coinsBalance: 0,
-    ownedItems: ['track_hummus_groove'],
-    equipped: { music: 'track_hummus_groove' },
+    ownedItems: [DEFAULT_TRACK_ID],
+    equipped: { music: DEFAULT_TRACK_ID },
     upgrades: {},
     dailyMissions: ensureTodayMissions(),
+    musicShuffle: false,
+    ownedTracks: [DEFAULT_TRACK_ID],
+    selectedTrack: DEFAULT_TRACK_ID,
+    shuffleTracks: false,
+    showLyricsTicker: true,
     friends: [],
     lastUpdated: Date.now(),
   };
@@ -189,7 +259,13 @@ function sanitizeEquipped(raw: unknown): EquippedGear {
   const out: EquippedGear = {};
   for (const cat of EQUIP_CATEGORIES) {
     const id = obj[cat];
-    if (typeof id === 'string' && getShopItem(id)) {
+    if (typeof id !== 'string') continue;
+    if (cat === 'music') {
+      const migrated = migrateTrackId(id);
+      if (migrated && getShopItem(migrated)) {
+        out.music = migrated;
+      }
+    } else if (getShopItem(id)) {
       out[cat] = id;
     }
   }
@@ -215,14 +291,14 @@ export function loadLocalProfile(): PlayerProfile {
         ? cleanUsernameDisplay(parsed.username) || fallback.username
         : fallback.username;
 
-    const ownedItems = Array.isArray(parsed.ownedItems)
-      ? Array.from(new Set(['track_hummus_groove', ...parsed.ownedItems.filter((x): x is string => typeof x === 'string')]))
-      : ['track_hummus_groove'];
-
-    const equipped = sanitizeEquipped(parsed.equippedItems ?? parsed.equipped);
-    if (!equipped.music) {
-      equipped.music = 'track_hummus_groove';
-    }
+    const musicState = normalizeMusicState(
+      parsed.ownedItems,
+      parsed.ownedTracks,
+      sanitizeEquipped(parsed.equippedItems ?? parsed.equipped),
+      parsed.selectedTrack,
+      parsed.shuffleTracks ?? parsed.musicShuffle,
+      parsed.showLyricsTicker
+    );
 
     return {
       uid: typeof parsed.uid === 'string' && parsed.uid ? parsed.uid : fallback.uid,
@@ -252,10 +328,26 @@ export function loadLocalProfile(): PlayerProfile {
         0,
         Math.floor(Number.isFinite(parsed.coinsBalance) ? Number(parsed.coinsBalance) : 0)
       ),
-      ownedItems,
-      equipped,
+      ownedItems: musicState.ownedItems,
+      equipped: musicState.equipped,
       upgrades: sanitizeUpgrades(parsed.upgrades),
       dailyMissions: ensureTodayMissions(parsed.dailyMissions),
+      dailyStreak:
+        parsed.dailyStreak && typeof parsed.dailyStreak.lastClaimDate === 'string'
+          ? {
+              lastClaimDate: parsed.dailyStreak.lastClaimDate,
+              streakDay: Math.min(7, Math.max(1, Number(parsed.dailyStreak.streakDay) || 1)),
+            }
+          : undefined,
+      pendingFreeShield: Boolean(parsed.pendingFreeShield),
+      musicShuffle: musicState.shuffleTracks,
+      ownedTracks: musicState.ownedTracks,
+      selectedTrack: musicState.selectedTrack,
+      shuffleTracks: musicState.shuffleTracks,
+      showLyricsTicker: musicState.showLyricsTicker,
+      pendingChests: Math.max(0, Number(parsed.pendingChests) || 0),
+      runsCompleted: Math.max(0, Number(parsed.runsCompleted) || 0),
+      reviveTokens: Math.max(0, Number(parsed.reviveTokens) || 0),
       totalHummus: Math.max(0, Number(parsed.totalHummus) || 0),
       totalFish: Math.max(0, Number(parsed.totalFish) || 0),
       unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
@@ -287,7 +379,17 @@ function loadLocalCustomFriends(): FriendLeaderboardEntry[] {
     const raw = localStorage.getItem(LOCAL_FRIENDS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as FriendLeaderboardEntry[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    const cleaned = (parsed as FriendLeaderboardEntry[]).filter(
+      (entry) =>
+        entry &&
+        typeof entry.username === 'string' &&
+        validateUsername(entry.username).valid
+    );
+    if (cleaned.length !== parsed.length) {
+      saveLocalCustomFriends(cleaned);
+    }
+    return cleaned;
   } catch {
     return [];
   }
@@ -326,6 +428,16 @@ async function syncProfileToFirestore(profile: PlayerProfile): Promise<void> {
         equippedItems: profile.equipped,
         upgrades: profile.upgrades,
         dailyMissions: profile.dailyMissions,
+        dailyStreak: profile.dailyStreak ?? null,
+        pendingFreeShield: Boolean(profile.pendingFreeShield),
+        musicShuffle: Boolean(profile.shuffleTracks),
+        ownedTracks: profile.ownedTracks,
+        selectedTrack: profile.selectedTrack,
+        shuffleTracks: Boolean(profile.shuffleTracks),
+        showLyricsTicker: profile.showLyricsTicker !== false,
+        pendingChests: profile.pendingChests ?? 0,
+        runsCompleted: profile.runsCompleted ?? 0,
+        reviveTokens: profile.reviveTokens ?? 0,
         totalHummus: profile.totalHummus ?? 0,
         totalFish: profile.totalFish ?? 0,
         unlockedAchievements: profile.unlockedAchievements ?? [],
@@ -381,6 +493,15 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
       )
     ) || `liroy_${user.uid.slice(0, 4)}`;
 
+  const localMusic = normalizeMusicState(
+    local.ownedItems,
+    local.ownedTracks,
+    local.equipped,
+    local.selectedTrack,
+    local.shuffleTracks,
+    local.showLyricsTicker
+  );
+
   let merged: PlayerProfile = {
     uid: user.uid,
     isGuest: false,
@@ -394,10 +515,23 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
     highScore: local.highScore,
     bestDistance: local.bestDistance,
     coinsBalance: local.coinsBalance,
-    ownedItems: Array.from(new Set(['track_hummus_groove', ...local.ownedItems])),
-    equipped: { music: 'track_hummus_groove', ...local.equipped },
+    ownedItems: localMusic.ownedItems,
+    equipped: localMusic.equipped,
     upgrades: { ...local.upgrades },
     dailyMissions: ensureTodayMissions(local.dailyMissions),
+    dailyStreak: local.dailyStreak,
+    pendingFreeShield: local.pendingFreeShield,
+    musicShuffle: localMusic.shuffleTracks,
+    ownedTracks: localMusic.ownedTracks,
+    selectedTrack: localMusic.selectedTrack,
+    shuffleTracks: localMusic.shuffleTracks,
+    showLyricsTicker: localMusic.showLyricsTicker,
+    pendingChests: local.pendingChests,
+    runsCompleted: local.runsCompleted,
+    reviveTokens: local.reviveTokens,
+    totalHummus: local.totalHummus,
+    totalFish: local.totalFish,
+    unlockedAchievements: local.unlockedAchievements,
     friends: local.isGuest ? [] : local.friends.slice(),
     lastUpdated: Date.now(),
   };
@@ -410,12 +544,25 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
         equippedItems?: EquippedGear;
         updatedAt?: number;
       };
-      const unionOwned = Array.from(
-        new Set([
-          'track_hummus_groove',
-          ...(Array.isArray(remote.ownedItems) ? remote.ownedItems : []),
-          ...local.ownedItems,
-        ])
+      const combinedOwnedRaw = [
+        ...(Array.isArray(remote.ownedItems) ? remote.ownedItems : []),
+        ...local.ownedItems,
+      ];
+      const combinedTracksRaw = [
+        ...(Array.isArray(remote.ownedTracks) ? remote.ownedTracks : []),
+        ...local.ownedTracks,
+      ];
+      const combinedEquippedRaw: EquippedGear = {
+        ...sanitizeEquipped(local.equipped),
+        ...sanitizeEquipped(remote.equippedItems ?? remote.equipped),
+      };
+      const mergedMusic = normalizeMusicState(
+        combinedOwnedRaw,
+        combinedTracksRaw,
+        combinedEquippedRaw,
+        remote.selectedTrack ?? local.selectedTrack,
+        remote.shuffleTracks ?? remote.musicShuffle ?? local.shuffleTracks,
+        remote.showLyricsTicker ?? local.showLyricsTicker
       );
       const unionFriends = Array.from(
         new Set([
@@ -427,11 +574,6 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
         typeof remote.username === 'string' && remote.username
           ? cleanUsernameDisplay(remote.username)
           : baseSuggested;
-      const mergedEquipped: EquippedGear = {
-        music: 'track_hummus_groove',
-        ...sanitizeEquipped(local.equipped),
-        ...sanitizeEquipped(remote.equippedItems ?? remote.equipped),
-      };
       const localMissions = ensureTodayMissions(local.dailyMissions);
       const remoteMissions = ensureTodayMissions(remote.dailyMissions);
       const mergedMissions =
@@ -468,10 +610,28 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
         highScore: Math.max(Number(remote.highScore || 0), local.highScore),
         bestDistance: Math.max(Number(remote.bestDistance || 0), local.bestDistance),
         coinsBalance: Math.max(Number(remote.coinsBalance || 0), local.coinsBalance),
-        ownedItems: unionOwned,
-        equipped: mergedEquipped,
+        ownedItems: mergedMusic.ownedItems,
+        equipped: mergedMusic.equipped,
         upgrades: mergeUpgradeLevels(local.upgrades, sanitizeUpgrades(remote.upgrades)),
         dailyMissions: mergedMissions,
+        dailyStreak: remote.dailyStreak ?? local.dailyStreak,
+        pendingFreeShield: Boolean(remote.pendingFreeShield || local.pendingFreeShield),
+        musicShuffle: mergedMusic.shuffleTracks,
+        ownedTracks: mergedMusic.ownedTracks,
+        selectedTrack: mergedMusic.selectedTrack,
+        shuffleTracks: mergedMusic.shuffleTracks,
+        showLyricsTicker: mergedMusic.showLyricsTicker,
+        pendingChests: Math.max(Number(remote.pendingChests || 0), local.pendingChests ?? 0),
+        runsCompleted: Math.max(Number(remote.runsCompleted || 0), local.runsCompleted ?? 0),
+        reviveTokens: Math.max(Number(remote.reviveTokens || 0), local.reviveTokens ?? 0),
+        totalHummus: Math.max(Number(remote.totalHummus || 0), local.totalHummus ?? 0),
+        totalFish: Math.max(Number(remote.totalFish || 0), local.totalFish ?? 0),
+        unlockedAchievements: Array.from(
+          new Set([
+            ...(Array.isArray(remote.unlockedAchievements) ? remote.unlockedAchievements : []),
+            ...(local.unlockedAchievements ?? []),
+          ])
+        ),
         friends: unionFriends,
         lastUpdated: Date.now(),
       };
@@ -498,6 +658,35 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
   return merged;
 }
 
+function buildGuestFromCurrent(current: PlayerProfile): PlayerProfile {
+  const guest = createGuestProfile();
+  const musicState = normalizeMusicState(
+    current.ownedItems,
+    current.ownedTracks,
+    current.equipped,
+    current.selectedTrack,
+    current.shuffleTracks,
+    current.showLyricsTicker
+  );
+  guest.highScore = current.highScore;
+  guest.bestDistance = current.bestDistance;
+  guest.coinsBalance = current.coinsBalance;
+  guest.ownedItems = musicState.ownedItems;
+  guest.equipped = musicState.equipped;
+  guest.upgrades = { ...current.upgrades };
+  guest.ownedTracks = musicState.ownedTracks;
+  guest.selectedTrack = musicState.selectedTrack;
+  guest.shuffleTracks = musicState.shuffleTracks;
+  guest.musicShuffle = musicState.shuffleTracks;
+  guest.showLyricsTicker = musicState.showLyricsTicker;
+  guest.reviveTokens = current.reviveTokens;
+  guest.pendingChests = current.pendingChests;
+  guest.pendingFreeShield = current.pendingFreeShield;
+  guest.runsCompleted = current.runsCompleted;
+  guest.unlockedAchievements = current.unlockedAchievements;
+  return guest;
+}
+
 export function subscribeAuthState(onProfile: (profile: PlayerProfile) => void): () => void {
   const local = loadLocalProfile();
   onProfile(local);
@@ -520,12 +709,7 @@ export function subscribeAuthState(onProfile: (profile: PlayerProfile) => void):
     if (!user) {
       const current = loadLocalProfile();
       if (!current.isGuest) {
-        const guest = createGuestProfile();
-        guest.highScore = current.highScore;
-        guest.bestDistance = current.bestDistance;
-        guest.coinsBalance = current.coinsBalance;
-        guest.ownedItems = current.ownedItems;
-        guest.equipped = current.equipped;
+        const guest = buildGuestFromCurrent(current);
         saveLocalProfile(guest);
         onProfile(guest);
       }
@@ -582,12 +766,7 @@ export async function signInWithGoogle(): Promise<SignInResult> {
 
 export async function signOutUser(current: PlayerProfile): Promise<PlayerProfile> {
   await signOut(auth).catch(() => undefined);
-  const guest = createGuestProfile();
-  guest.highScore = current.highScore;
-  guest.bestDistance = current.bestDistance;
-  guest.coinsBalance = current.coinsBalance;
-  guest.ownedItems = current.ownedItems.slice();
-  guest.equipped = { ...current.equipped };
+  const guest = buildGuestFromCurrent(current);
   saveLocalProfile(guest);
   return guest;
 }
@@ -665,6 +844,11 @@ export async function updateUsername(
               equippedItems: profile.equipped,
               upgrades: profile.upgrades,
               dailyMissions: profile.dailyMissions,
+              ownedTracks: profile.ownedTracks,
+              selectedTrack: profile.selectedTrack,
+              shuffleTracks: Boolean(profile.shuffleTracks),
+              musicShuffle: Boolean(profile.shuffleTracks),
+              showLyricsTicker: profile.showLyricsTicker !== false,
               friends: profile.friends,
               updatedAt: now,
             },
@@ -716,12 +900,16 @@ export async function updateUsername(
 }
 
 export function recordRunToProfile(profile: PlayerProfile, stats: RunStats): PlayerProfile {
+  const nextRuns = (profile.runsCompleted ?? 0) + 1;
+  const earnedChest = nextRuns % 3 === 0 ? 1 : 0;
   const baseUpdated: PlayerProfile = {
     ...profile,
     highScore: Math.max(profile.highScore, stats.score),
     bestDistance: Math.max(profile.bestDistance, stats.distance),
     coinsBalance: Math.max(0, profile.coinsBalance + Math.max(0, stats.coinsEarned)),
     dailyMissions: applyRunToMissions(profile.dailyMissions, stats),
+    runsCompleted: nextRuns,
+    pendingChests: (profile.pendingChests ?? 0) + earnedChest,
     lastUpdated: Date.now(),
   };
   const { profile: updated } = evaluateAchievements(baseUpdated, stats);
@@ -742,9 +930,15 @@ export function purchaseShopItem(
     const ownedItems = profile.ownedItems.includes(item.id)
       ? profile.ownedItems
       : [...profile.ownedItems, item.id];
+    const isMusic = slot === 'music';
+    const nextTracks = isMusic
+      ? (Array.from(new Set([...profile.ownedTracks, item.id as MusicTrackId])) as MusicTrackId[])
+      : profile.ownedTracks;
     const updated: PlayerProfile = {
       ...profile,
       ownedItems,
+      ownedTracks: nextTracks,
+      selectedTrack: isMusic ? (item.id as MusicTrackId) : profile.selectedTrack,
       equipped: {
         ...profile.equipped,
         [slot]: item.id,
@@ -759,10 +953,17 @@ export function purchaseShopItem(
     return { ok: false, error: 'אין מספיק מטבעות — רוצו לאסוף עוד!' };
   }
 
+  const isMusic = slot === 'music';
+  const nextTracks = isMusic
+    ? (Array.from(new Set([...profile.ownedTracks, item.id as MusicTrackId])) as MusicTrackId[])
+    : profile.ownedTracks;
+
   const baseUpdated: PlayerProfile = {
     ...profile,
     coinsBalance: profile.coinsBalance - item.price,
     ownedItems: [...profile.ownedItems, item.id],
+    ownedTracks: nextTracks,
+    selectedTrack: isMusic ? (item.id as MusicTrackId) : profile.selectedTrack,
     equipped: {
       ...profile.equipped,
       [slot]: item.id,
@@ -783,9 +984,14 @@ export function toggleEquipItem(profile: PlayerProfile, itemId: string): PlayerP
 
   const slot: CosmeticSlot = item.slot ?? (item.category as CosmeticSlot);
   const nextEquipped: EquippedGear = { ...profile.equipped };
+  let nextSelectedTrack = profile.selectedTrack;
+  let nextOwnedTracks = profile.ownedTracks;
 
   if (slot === 'music') {
-    nextEquipped.music = item.id;
+    const trackId = item.id as MusicTrackId;
+    nextEquipped.music = trackId;
+    nextSelectedTrack = trackId;
+    nextOwnedTracks = Array.from(new Set([...profile.ownedTracks, trackId])) as MusicTrackId[];
   } else if (nextEquipped[slot] === item.id) {
     delete nextEquipped[slot];
   } else {
@@ -797,6 +1003,8 @@ export function toggleEquipItem(profile: PlayerProfile, itemId: string): PlayerP
     ownedItems: profile.ownedItems.includes(item.id)
       ? profile.ownedItems
       : [...profile.ownedItems, item.id],
+    ownedTracks: nextOwnedTracks,
+    selectedTrack: nextSelectedTrack,
     equipped: nextEquipped,
     lastUpdated: Date.now(),
   };
@@ -849,6 +1057,141 @@ export function claimDailyMission(
     void syncProfileToFirestore(result.profile);
   }
   return result;
+}
+
+export function toggleMusicShuffle(profile: PlayerProfile): PlayerProfile {
+  const next = !profile.shuffleTracks;
+  const updated: PlayerProfile = {
+    ...profile,
+    shuffleTracks: next,
+    musicShuffle: next,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export function toggleLyricsTicker(profile: PlayerProfile): PlayerProfile {
+  const updated: PlayerProfile = {
+    ...profile,
+    showLyricsTicker: !profile.showLyricsTicker,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export function claimDailyStreakReward(profile: PlayerProfile) {
+  const result = applyDailyRewardClaim(profile);
+  if (result.claimed) {
+    saveLocalProfile(result.profile);
+    void syncProfileToFirestore(result.profile);
+  }
+  return result;
+}
+
+export function consumePendingFreeShield(profile: PlayerProfile): PlayerProfile {
+  if (!profile.pendingFreeShield) return profile;
+  const updated: PlayerProfile = {
+    ...profile,
+    pendingFreeShield: false,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export function spendReviveCoins(profile: PlayerProfile, cost: number): PlayerProfile {
+  const updated: PlayerProfile = {
+    ...profile,
+    coinsBalance: Math.max(0, profile.coinsBalance - cost),
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export function useReviveToken(profile: PlayerProfile): PlayerProfile {
+  const current = profile.reviveTokens ?? 0;
+  if (current <= 0) return profile;
+  const updated: PlayerProfile = {
+    ...profile,
+    reviveTokens: current - 1,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export function openMysteryChest(profile: PlayerProfile): {
+  profile: PlayerProfile;
+  reward: {
+    kind: 'coins' | 'revive_token' | 'free_shield';
+    amount?: number;
+    title: string;
+    subtitle: string;
+    icon: string;
+  };
+} | null {
+  const chests = profile.pendingChests ?? 0;
+  if (chests <= 0) return null;
+
+  const roll = Math.random();
+  let reward: {
+    kind: 'coins' | 'revive_token' | 'free_shield';
+    amount?: number;
+    title: string;
+    subtitle: string;
+    icon: string;
+  };
+  let nextCoins = profile.coinsBalance;
+  let nextTokens = profile.reviveTokens ?? 0;
+  let nextShield = Boolean(profile.pendingFreeShield);
+
+  if (roll < 0.55) {
+    const coins = 30 + Math.floor(Math.random() * 121); // 30-150
+    nextCoins += coins;
+    reward = {
+      kind: 'coins',
+      amount: coins,
+      title: 'גשם מטבעות מהחומוס!',
+      subtitle: `זכית ב-${coins} מטבעות ישר לארנק!`,
+      icon: '🪙',
+    };
+  } else if (roll < 0.8) {
+    nextTokens += 1;
+    reward = {
+      kind: 'revive_token',
+      title: 'טוקן הזדמנות שנייה!',
+      subtitle: 'השתמשו בו בהתרסקות במקום לשלם 50 מטבעות!',
+      icon: '🎟️',
+    };
+  } else {
+    nextShield = true;
+    reward = {
+      kind: 'free_shield',
+      title: 'מגן ניגוב לפתיחה!',
+      subtitle: 'תתחילו את הריצה הבאה עם מגן חומוס פעיל!',
+      icon: '🥣',
+    };
+  }
+
+  const updated: PlayerProfile = {
+    ...profile,
+    pendingChests: chests - 1,
+    coinsBalance: nextCoins,
+    reviveTokens: nextTokens,
+    pendingFreeShield: nextShield,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { profile: updated, reward };
 }
 
 export function grantDebugCoins(profile: PlayerProfile, amount: number): PlayerProfile {

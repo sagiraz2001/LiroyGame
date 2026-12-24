@@ -3,32 +3,45 @@ import { initAnalytics } from './firebase';
 import { createPlaceholderAssets, GameAssets, loadGameAssets } from './game/assets';
 import { SoundEngine } from './game/audio';
 import { GameEngine } from './game/engine';
-import { MusicTrackId, UpgradeId } from './game/shopCatalog';
+import { DEFAULT_TRACK_ID, MusicTrackId, UpgradeId } from './game/shopCatalog';
 import { HudSnapshot, InputAction, PlayerProfile, RunStats } from './game/types';
 import { ACHIEVEMENTS } from './services/achievementsService';
+import { canClaimDailyReward } from './services/dailyRewardService';
 import { hasClaimableMission } from './services/missionsService';
 import {
   claimDailyMission,
+  claimDailyStreakReward,
+  consumePendingFreeShield,
   grantDebugCoins,
   loadLocalProfile,
+  openMysteryChest,
   purchaseShopItem,
   purchaseUpgrade,
   recordRunToProfile,
   signInWithGoogle,
   signOutUser,
+  spendReviveCoins,
   subscribeAuthState,
   toggleEquipItem,
+  toggleLyricsTicker,
+  toggleMusicShuffle,
+  useReviveToken,
 } from './services/profileService';
+import { DailyRewardModal } from './components/DailyRewardModal';
 import { FriendsModal } from './components/FriendsModal';
 import { GameOverModal } from './components/GameOverModal';
 import { HUD } from './components/HUD';
 import { MissionsModal } from './components/MissionsModal';
+import { MysteryChestModal } from './components/MysteryChestModal';
 import { PauseOverlay } from './components/PauseOverlay';
 import { ProfileModal } from './components/ProfileModal';
+import { ReviveModal } from './components/ReviveModal';
 import { ShopModal } from './components/ShopModal';
 import { StartScreen } from './components/StartScreen';
 
-type ActiveModal = 'none' | 'shop' | 'friends' | 'missions' | 'profile';
+type ActiveModal = 'none' | 'shop' | 'friends' | 'missions' | 'daily' | 'chest' | 'profile';
+
+const REVIVE_COST = 50;
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -44,7 +57,7 @@ const INITIAL_HUD: HudSnapshot = {
   highScore: 0,
   coinsEarned: 0,
   totalCoins: 0,
-  speedMetersPerSec: 18,
+  speedMetersPerSec: 17,
   difficultyPhase: 1,
   comboCount: 0,
   multiplier: 1,
@@ -57,9 +70,26 @@ const INITIAL_HUD: HudSnapshot = {
   feverProgress: 0,
   feverActive: false,
   feverRemainingRatio: 0,
+  goldenRushActive: false,
+  goldenRushRemainingRatio: 0,
+  hoverRemainingRatio: 0,
+  giantBananaRemainingRatio: 0,
+  magnetRemainingRatio: 0,
+  tutorialPrompt: null,
+  rivalName: null,
+  rivalRemainingMeters: null,
+  beatPulse: 0,
+  reviveTimeLeft: 0,
   muted: false,
   musicMuted: false,
-  activeTrack: 'track_hummus_groove',
+  activeTrack: DEFAULT_TRACK_ID,
+  currentLyric: null,
+  boostExpiring: false,
+  boostCooldownActive: false,
+  eventBanner: null,
+  scoreDeltaPopup: 0,
+  coinDeltaPopup: 0,
+  floatingTextCount: 0,
   stats: {
     score: 0,
     distance: 0,
@@ -95,6 +125,16 @@ export function App() {
   activeModalRef.current = activeModal;
 
   const [previewingTrackId, setPreviewingTrackId] = useState<MusicTrackId | null>(null);
+  const previewingTrackIdRef = useRef<MusicTrackId | null>(null);
+  previewingTrackIdRef.current = previewingTrackId;
+  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
+  const [previewLyric, setPreviewLyric] = useState<string | null>(null);
+  const [qaAudioDiag, setQaAudioDiag] = useState<import('./game/audio').AudioDiagnostics | null>(null);
+  const isQaAudioEnabled =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost') &&
+    new URLSearchParams(window.location.search).get('qaAudio') === '1';
+
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [resumeCountdown, setResumeCountdown] = useState<number | null>(null);
   const [achievementToast, setAchievementToast] = useState<{
@@ -145,14 +185,15 @@ export function App() {
     }, 3600);
   };
 
-  // Unlock WebAudio on the very first user gesture anywhere (critical for iOS Safari)
+  // Continuous synchronous WebAudio unlock on every user gesture (recovers iOS Safari suspended & interrupted states)
   useEffect(() => {
     const unlockOnGesture = () => {
       soundRef.current?.unlock();
     };
-    window.addEventListener('pointerdown', unlockOnGesture, { once: true, passive: true });
-    window.addEventListener('touchstart', unlockOnGesture, { once: true, passive: true });
-    window.addEventListener('keydown', unlockOnGesture, { once: true, passive: true });
+    window.addEventListener('pointerdown', unlockOnGesture, { passive: true });
+    window.addEventListener('touchstart', unlockOnGesture, { passive: true });
+    window.addEventListener('click', unlockOnGesture, { passive: true });
+    window.addEventListener('keydown', unlockOnGesture, { passive: true });
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -163,6 +204,7 @@ export function App() {
     return () => {
       window.removeEventListener('pointerdown', unlockOnGesture);
       window.removeEventListener('touchstart', unlockOnGesture);
+      window.removeEventListener('click', unlockOnGesture);
       window.removeEventListener('keydown', unlockOnGesture);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       if (countdownTimerRef.current !== null) window.clearInterval(countdownTimerRef.current);
@@ -170,18 +212,56 @@ export function App() {
     };
   }, []);
 
+  const syncEngineFromProfile = (p: PlayerProfile) => {
+    engineRef.current?.syncProfile({
+      highScore: p.highScore,
+      bestDistance: p.bestDistance,
+      coinsBalance: p.coinsBalance,
+      equipped: { ...p.equipped, music: p.selectedTrack },
+      upgrades: p.upgrades,
+      ownedTracks: p.ownedTracks,
+      musicShuffle: p.shuffleTracks,
+      recordGateDistance: p.bestDistance,
+      recordGateLabel: '🏆 שער השיא שלך!',
+    });
+  };
+
+  // Poll honest preview playing state & live synced lyric line while previewing inside Shop
+  useEffect(() => {
+    if (activeModal !== 'shop' || !previewingTrackId) {
+      setIsPreviewPlaying(false);
+      setPreviewLyric(null);
+      return;
+    }
+    const syncPreview = () => {
+      const snd = soundRef.current;
+      const actuallyPlaying = Boolean(snd?.isPreviewActuallyPlaying(previewingTrackId));
+      setIsPreviewPlaying(actuallyPlaying);
+      setPreviewLyric(actuallyPlaying ? (snd?.getCurrentLyricLine(previewingTrackId) ?? null) : null);
+    };
+    syncPreview();
+    const id = window.setInterval(syncPreview, 180);
+    return () => window.clearInterval(id);
+  }, [activeModal, previewingTrackId]);
+
+  // Localhost-only QA AnalyserNode telemetry poll when ?qaAudio=1
+  useEffect(() => {
+    if (!isQaAudioEnabled) return;
+    const poll = () => {
+      const diag = soundRef.current?.getAudioDiagnostics() ?? null;
+      setQaAudioDiag(diag);
+    };
+    poll();
+    const id = window.setInterval(poll, 80);
+    return () => window.clearInterval(id);
+  }, [isQaAudioEnabled]);
+
   // Initialize Analytics safely (no-op on localhost/SSR) and subscribe to Auth state
   useEffect(() => {
     void initAnalytics();
     const unsubscribe = subscribeAuthState((nextProfile) => {
       setProfile(nextProfile);
-      engineRef.current?.syncProfile({
-        highScore: nextProfile.highScore,
-        bestDistance: nextProfile.bestDistance,
-        coinsBalance: nextProfile.coinsBalance,
-        equipped: nextProfile.equipped,
-        upgrades: nextProfile.upgrades,
-      });
+      syncEngineFromProfile(nextProfile);
       if (!nextProfile.isGuest && nextProfile.needsUsernameSetup) {
         setActiveModal('profile');
       }
@@ -191,13 +271,7 @@ export function App() {
 
   // Keep engine synced whenever profile changes (shop purchase/equip, username, coins)
   useEffect(() => {
-    engineRef.current?.syncProfile({
-      highScore: profile.highScore,
-      bestDistance: profile.bestDistance,
-      coinsBalance: profile.coinsBalance,
-      equipped: profile.equipped,
-      upgrades: profile.upgrades,
-    });
+    syncEngineFromProfile(profile);
   }, [profile]);
 
   useEffect(() => {
@@ -207,6 +281,11 @@ export function App() {
     const sound = new SoundEngine();
     soundRef.current = sound;
     void sound.loadCustomAudioManifest();
+    const unsubAudio = sound.subscribeState(() => {
+      if (activeModalRef.current === 'shop' && previewingTrackIdRef.current) {
+        setIsPreviewPlaying(sound.isPreviewActuallyPlaying(previewingTrackIdRef.current));
+      }
+    });
 
     const engine = new GameEngine(canvas, assets, sound, {
       onHudUpdate: (snapshot) => setHud(snapshot),
@@ -221,14 +300,8 @@ export function App() {
         setProfile(updated);
       },
     });
-    engine.syncProfile({
-      highScore: profileRef.current.highScore,
-      bestDistance: profileRef.current.bestDistance,
-      coinsBalance: profileRef.current.coinsBalance,
-      equipped: profileRef.current.equipped,
-      upgrades: profileRef.current.upgrades,
-    });
     engineRef.current = engine;
+    syncEngineFromProfile(profileRef.current);
     engine.startLoop();
 
     let cancelled = false;
@@ -392,6 +465,7 @@ export function App() {
       canvas.removeEventListener('touchend', onTouchEnd);
       canvas.removeEventListener('touchcancel', onTouchCancel);
       document.removeEventListener('gesturestart', onGestureStart);
+      unsubAudio();
       engine.destroy();
       engineRef.current = null;
     };
@@ -412,7 +486,20 @@ export function App() {
     setPreviewingTrackId(null);
     setActiveModal('none');
     soundRef.current?.unlock();
-    engineRef.current?.startGame();
+    const hadFreeShield = Boolean(profileRef.current.pendingFreeShield);
+    if (hadFreeShield) {
+      setProfile(consumePendingFreeShield(profileRef.current));
+    }
+    engineRef.current?.startGame(hadFreeShield, false);
+  };
+
+  const handleReplayTutorial = () => {
+    clearResumeCountdown();
+    soundRef.current?.stopPreview();
+    setPreviewingTrackId(null);
+    setActiveModal('none');
+    soundRef.current?.unlock();
+    engineRef.current?.startGame(false, true);
   };
 
   const handleToggleMute = () => {
@@ -456,6 +543,65 @@ export function App() {
     setPreviewingTrackId(null);
     setActiveModal('none');
     engineRef.current?.goToStart();
+  };
+
+  const handleReviveAccept = () => {
+    const tokens = profileRef.current.reviveTokens ?? 0;
+    if (tokens > 0) {
+      soundRef.current?.unlock();
+      setProfile(useReviveToken(profileRef.current));
+      engineRef.current?.revivePlayer();
+      handleResumeWithCountdown();
+      return;
+    }
+    if (hud.totalCoins < REVIVE_COST) return;
+    soundRef.current?.unlock();
+    const updated = spendReviveCoins(profileRef.current, REVIVE_COST);
+    setProfile(updated);
+    engineRef.current?.revivePlayer();
+    handleResumeWithCountdown();
+  };
+
+  const handleOpenChest = () => {
+    const res = openMysteryChest(profileRef.current);
+    if (!res) return null;
+    soundRef.current?.unlock();
+    soundRef.current?.playBuy();
+    setProfile(res.profile);
+    return res.reward;
+  };
+
+  const handleReviveDecline = () => {
+    engineRef.current?.declineRevive();
+  };
+
+  const handleToggleShuffle = () => {
+    soundRef.current?.unlock();
+    const updated = toggleMusicShuffle(profileRef.current);
+    setProfile(updated);
+  };
+
+  const handleToggleLyricsTicker = () => {
+    soundRef.current?.unlock();
+    const updated = toggleLyricsTicker(profileRef.current);
+    setProfile(updated);
+  };
+
+  const handleSelectTrackMidRun = (trackId: MusicTrackId) => {
+    soundRef.current?.unlock();
+    soundRef.current?.playEquip();
+    const updated = toggleEquipItem(profileRef.current, trackId);
+    setProfile(updated);
+  };
+
+  const handleClaimDailyReward = () => {
+    soundRef.current?.unlock();
+    const res = claimDailyStreakReward(profileRef.current);
+    if (res.claimed) {
+      soundRef.current?.playBuy();
+      setProfile(res.profile);
+    }
+    setActiveModal('none');
   };
 
   const handleTriggerInstall = async () => {
@@ -536,14 +682,18 @@ export function App() {
   };
 
   const handlePreviewTrack = (trackId: MusicTrackId) => {
+    // 100% synchronous unlock & preview start inside tap handler for iOS Safari
     soundRef.current?.unlock();
     soundRef.current?.previewTrack(trackId);
     setPreviewingTrackId(trackId);
+    setIsPreviewPlaying(Boolean(soundRef.current?.isPreviewActuallyPlaying(trackId)));
   };
 
   const handleStopPreview = () => {
     soundRef.current?.stopPreview();
     setPreviewingTrackId(null);
+    setIsPreviewPlaying(false);
+    setPreviewLyric(null);
   };
 
   const handleClaimMission = (missionId: string): number => {
@@ -557,6 +707,7 @@ export function App() {
   };
 
   const claimableMissions = hasClaimableMission(profile.dailyMissions);
+  const claimableDaily = canClaimDailyReward(profile);
 
   return (
     <main className="app-shell">
@@ -579,21 +730,24 @@ export function App() {
 
       {hud.phase === 'start' && activeModal === 'none' && (
         <StartScreen
-          splashUrl={assets.splashUrl}
           coinDataUrl={assets.coinDataUrl}
-          itemDataUrls={assets.itemDataUrls}
           profile={profile}
           muted={hud.muted}
           musicMuted={hud.musicMuted}
           hasClaimableMissions={claimableMissions}
+          canClaimDaily={claimableDaily}
+          pendingChests={profile.pendingChests ?? 0}
           showInstallHint={showInstallHint}
           installHintText={installHintText}
           onTriggerInstall={() => void handleTriggerInstall()}
           onDismissInstallHint={handleDismissInstallHint}
           onStart={handleStart}
+          onReplayTutorial={handleReplayTutorial}
           onOpenShop={() => setActiveModal('shop')}
           onOpenFriends={() => setActiveModal('friends')}
           onOpenMissions={() => setActiveModal('missions')}
+          onOpenDailyReward={() => setActiveModal('daily')}
+          onOpenChest={() => setActiveModal('chest')}
           onOpenProfile={() => {
             setAuthNotice(null);
             setActiveModal('profile');
@@ -607,9 +761,8 @@ export function App() {
       {(hud.phase === 'playing' || hud.phase === 'paused') && (
         <HUD
           hud={hud}
-          hummusIconUrl={assets.itemDataUrls.hummus}
-          beansIconUrl={assets.itemDataUrls.beans}
           coinDataUrl={assets.coinDataUrl}
+          showLyricsTicker={profile.showLyricsTicker}
           onPause={handlePause}
           onToggleMute={handleToggleMute}
           onToggleMusicMute={handleToggleMusicMute}
@@ -620,11 +773,30 @@ export function App() {
         <PauseOverlay
           muted={hud.muted}
           musicMuted={hud.musicMuted}
+          activeTrack={hud.activeTrack}
+          ownedTracks={profile.ownedTracks}
+          musicShuffle={profile.shuffleTracks}
+          showLyricsTicker={profile.showLyricsTicker}
+          onSelectTrack={handleSelectTrackMidRun}
+          onToggleShuffle={handleToggleShuffle}
+          onToggleLyricsTicker={handleToggleLyricsTicker}
           onResume={handleResumeWithCountdown}
           onRestart={handleStart}
           onToggleMute={handleToggleMute}
           onToggleMusicMute={handleToggleMusicMute}
           onHome={handleHome}
+        />
+      )}
+
+      {hud.phase === 'revive' && activeModal === 'none' && (
+        <ReviveModal
+          timeLeft={hud.reviveTimeLeft}
+          totalCoins={hud.totalCoins}
+          reviveTokens={profile.reviveTokens ?? 0}
+          cost={REVIVE_COST}
+          coinDataUrl={assets.coinDataUrl}
+          onRevive={handleReviveAccept}
+          onDecline={handleReviveDecline}
         />
       )}
 
@@ -640,11 +812,12 @@ export function App() {
       {hud.phase === 'gameover' && activeModal === 'none' && (
         <GameOverModal
           stats={hud.stats}
+          profile={profile}
           itemDataUrls={assets.itemDataUrls}
-          isGuest={profile.isGuest}
           onReplay={handleStart}
           onOpenShop={() => setActiveModal('shop')}
           onOpenFriends={() => setActiveModal('friends')}
+          onOpenChest={() => setActiveModal('chest')}
           onGoogleSignIn={handleGoogleSignIn}
           onHome={handleHome}
         />
@@ -654,16 +827,38 @@ export function App() {
         <ShopModal
           assets={assets}
           profile={profile}
-          previewingTrackId={previewingTrackId}
+          previewingTrackId={isPreviewPlaying ? previewingTrackId : null}
+          audioNeedsTap={Boolean(previewingTrackId && !isPreviewPlaying)}
+          previewLyric={isPreviewPlaying ? previewLyric : null}
           onBuy={handleBuyItem}
           onBuyUpgrade={handleBuyUpgrade}
           onToggleEquip={handleToggleEquip}
+          onToggleShuffle={handleToggleShuffle}
+          onToggleLyricsTicker={handleToggleLyricsTicker}
           onPreviewTrack={handlePreviewTrack}
           onStopPreview={handleStopPreview}
           onClose={() => {
             handleStopPreview();
             setActiveModal('none');
           }}
+        />
+      )}
+
+      {activeModal === 'daily' && (
+        <DailyRewardModal
+          profile={profile}
+          coinDataUrl={assets.coinDataUrl}
+          onClaim={handleClaimDailyReward}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'chest' && (
+        <MysteryChestModal
+          pendingChests={profile.pendingChests ?? 0}
+          coinDataUrl={assets.coinDataUrl}
+          onOpenChest={handleOpenChest}
+          onClose={() => setActiveModal('none')}
         />
       )}
 
@@ -694,6 +889,44 @@ export function App() {
           onSignOut={handleSignOut}
           onClose={() => setActiveModal('none')}
         />
+      )}
+
+      {isQaAudioEnabled && qaAudioDiag && (
+        <div
+          id="qa-audio-telemetry"
+          dir="ltr"
+          style={{
+            position: 'fixed',
+            bottom: 2,
+            left: 2,
+            zIndex: 9999,
+            pointerEvents: 'none',
+            fontSize: '9px',
+            lineHeight: 1.2,
+            opacity: 0.85,
+            background: 'rgba(0,0,0,0.68)',
+            color: '#67e8f9',
+            padding: '2px 5px',
+            borderRadius: '4px',
+            fontFamily: 'monospace',
+          }}
+          data-state={qaAudioDiag.state}
+          data-time={String(qaAudioDiag.currentTime)}
+          data-rms={String(qaAudioDiag.rms)}
+          data-peak={String(qaAudioDiag.peak)}
+          data-peak-hold={String(qaAudioDiag.peakHold)}
+          data-freq={String(qaAudioDiag.freqEnergy)}
+          data-track={qaAudioDiag.activeTrack}
+          data-preview={qaAudioDiag.previewingTrack ?? ''}
+          data-playing={String(qaAudioDiag.isPlaybackActive)}
+          data-muted={String(qaAudioDiag.sfxMuted)}
+          data-music-muted={String(qaAudioDiag.musicMuted)}
+          data-failed-custom={String(qaAudioDiag.customAudioFailed)}
+          data-floating-count={String(hud.floatingTextCount ?? 0)}
+          data-speed={String(hud.speedMetersPerSec)}
+        >
+          {qaAudioDiag.state} t={qaAudioDiag.currentTime} rms={qaAudioDiag.rms} pk={qaAudioDiag.peak} ph={qaAudioDiag.peakHold} fr={qaAudioDiag.freqEnergy} ft={hud.floatingTextCount ?? 0} spd={hud.speedMetersPerSec}
+        </div>
       )}
     </main>
   );

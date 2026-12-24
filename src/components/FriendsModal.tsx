@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { getEquippedBadges } from '../game/shopCatalog';
+import { getEquippedBadges, getShopItem } from '../game/shopCatalog';
 import { FriendLeaderboardEntry, PlayerProfile } from '../game/types';
 import { addFriendByQuery, fetchLeaderboard, removeFriend } from '../services/profileService';
 import { GoogleGIcon } from './Icons';
@@ -97,10 +97,10 @@ export function FriendsModal({
             <span className="leader-name">{entry.displayName}</span>
             {entry.isCurrentUser && <span className="leader-tag me">אתה</span>}
             {entry.isSampleRival && <span className="leader-tag bot">בוט</span>}
-            {badges.filter((b) => b.id !== 'track_hummus_groove').length > 0 && (
+            {badges.filter((b) => getShopItem(b.id)?.category !== 'music').length > 0 && (
               <span className="leader-gear" aria-hidden="true">
                 {badges
-                  .filter((b) => b.id !== 'track_hummus_groove')
+                  .filter((b) => getShopItem(b.id)?.category !== 'music')
                   .slice(0, 3)
                   .map((b) => b.emoji)
                   .join(' ')}

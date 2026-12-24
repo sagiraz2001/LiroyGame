@@ -198,28 +198,73 @@ export function drawAnimatedLeroy(
     ctx.translate(0, -Math.abs(cWave) * 14 * scale);
   }
 
-  // Bean Jet Turbo golden-cyan aura behind Leroy
+  const turboExpiring = player.turboTimer > 0 && player.turboTimer <= 0.8;
+  const hoverExpiring = player.hoverBoardTimer > 0 && player.hoverBoardTimer <= 0.8;
+  const warnBlink = Math.floor(time * 18) % 2 === 0;
+
+  // Sleek thin Turbo rim ring (replaces heavy opaque yellow haze)
   if (player.turboTimer > 0) {
-    const auraR = drawH * 0.68;
-    const aura = ctx.createRadialGradient(0, -drawH * 0.45, auraR * 0.1, 0, -drawH * 0.45, auraR);
-    aura.addColorStop(0, 'rgba(254, 240, 138, 0.82)');
-    aura.addColorStop(0.5, 'rgba(34, 211, 238, 0.5)');
-    aura.addColorStop(1, 'rgba(34, 211, 238, 0)');
-    ctx.fillStyle = aura;
+    ctx.save();
+    const auraR = drawH * 0.56;
+    ctx.globalAlpha = turboExpiring && warnBlink ? 0.36 : 0.92;
+    ctx.strokeStyle = turboExpiring ? 'rgba(249, 115, 22, 0.92)' : 'rgba(34, 211, 238, 0.85)';
+    ctx.lineWidth = Math.max(2, 3.2 * scale);
     ctx.beginPath();
     ctx.arc(0, -drawH * 0.45, auraR, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.stroke();
 
-    const pulse = 0.82 + Math.sin(time * 38) * 0.24;
-    ctx.fillStyle = '#fef08a';
+    const pulse = 0.82 + Math.sin(time * 32) * 0.18;
+    ctx.fillStyle = turboExpiring ? 'rgba(251, 146, 60, 0.72)' : 'rgba(254, 240, 138, 0.78)';
     ctx.beginPath();
-    ctx.ellipse(0, 8 * scale, 28 * scale * pulse, 17 * scale * pulse, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 8 * scale, 16 * scale * pulse, 9 * scale * pulse, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
   }
 
-  // Subtle sunlit warm rim-light silhouette glow so Leroy pops off the wooden pier
-  ctx.shadowColor = player.turboTimer > 0 ? 'rgba(34, 211, 238, 0.7)' : 'rgba(254, 249, 195, 0.45)';
-  ctx.shadowBlur = player.turboTimer > 0 ? 18 * scale : 10 * scale;
+  // Hover-Hummus Board under Leroy's feet (flickers in amber during final 0.8s)
+  if (player.hoverBoardTimer > 0) {
+    const hoverFloat = Math.sin(time * 12) * 2.5 * scale;
+    ctx.save();
+    ctx.globalAlpha = hoverExpiring && warnBlink ? 0.38 : 0.96;
+    ctx.translate(0, 6 * scale + hoverFloat);
+    ctx.fillStyle = '#fef3c7';
+    ctx.strokeStyle = hoverExpiring ? '#f97316' : '#22c55e';
+    ctx.lineWidth = Math.max(2, 3 * scale);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 40 * scale, 12 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#eab308';
+    ctx.beginPath();
+    ctx.ellipse(0, -1.5 * scale, 24 * scale, 6 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Sleek thin translucent Shield rim ring (keeps lanes razor-sharp)
+  if (player.hasShield) {
+    const shieldPulse = 0.96 + 0.04 * Math.sin(time * 6);
+    const r = drawH * 0.58 * shieldPulse;
+    const bubbleGrad = ctx.createRadialGradient(0, -drawH * 0.45, r * 0.65, 0, -drawH * 0.45, r);
+    bubbleGrad.addColorStop(0, 'rgba(168, 85, 247, 0)');
+    bubbleGrad.addColorStop(1, 'rgba(192, 132, 252, 0.14)');
+    ctx.fillStyle = bubbleGrad;
+    ctx.strokeStyle = 'rgba(216, 180, 254, 0.78)';
+    ctx.lineWidth = Math.max(1.8, 2.4 * scale);
+    ctx.beginPath();
+    ctx.arc(0, -drawH * 0.45, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Subtle sunlit warm / Near-Miss rim-light silhouette glow
+  ctx.shadowColor =
+    player.rimFlashTimer > 0
+      ? 'rgba(224, 242, 254, 0.95)'
+      : player.turboTimer > 0
+        ? 'rgba(34, 211, 238, 0.7)'
+        : 'rgba(254, 249, 195, 0.45)';
+  ctx.shadowBlur = player.rimFlashTimer > 0 ? 24 * scale : player.turboTimer > 0 ? 18 * scale : 10 * scale;
 
   ctx.scale(overallSX, overallSY);
 
@@ -713,6 +758,10 @@ export function drawShopPreviewLeroy(
     turboCharge: 0,
     turboTimer: 0,
     turboDuration: 4.5,
+    hoverBoardTimer: 0,
+    giantBananaTimer: 0,
+    magnetTimer: 0,
+    rimFlashTimer: 0,
     crashProgress: 0,
   };
 

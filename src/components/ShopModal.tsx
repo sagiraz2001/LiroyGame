@@ -17,9 +17,13 @@ interface ShopModalProps {
   assets: GameAssets;
   profile: PlayerProfile;
   previewingTrackId: MusicTrackId | null;
+  audioNeedsTap?: boolean;
+  previewLyric: string | null;
   onBuy: (itemId: string) => { ok: true } | { ok: false; error: string };
   onBuyUpgrade: (upgradeId: UpgradeId) => { ok: true } | { ok: false; error: string };
   onToggleEquip: (itemId: string) => void;
+  onToggleShuffle: () => void;
+  onToggleLyricsTicker: () => void;
   onPreviewTrack: (trackId: MusicTrackId) => void;
   onStopPreview: () => void;
   onClose: () => void;
@@ -29,9 +33,13 @@ export function ShopModal({
   assets,
   profile,
   previewingTrackId,
+  audioNeedsTap = false,
+  previewLyric,
   onBuy,
   onBuyUpgrade,
   onToggleEquip,
+  onToggleShuffle,
+  onToggleLyricsTicker,
   onPreviewTrack,
   onStopPreview,
   onClose,
@@ -142,6 +150,42 @@ export function ShopModal({
         </div>
 
         <div className="shop-items-list">
+          {category === 'music' && (
+            <>
+              <div className="music-toggles-row" id="shop-music-toggles">
+                <button
+                  type="button"
+                  id="shop-shuffle-btn"
+                  className={`music-toggle-card ${profile.shuffleTracks ? 'active' : ''}`}
+                  onClick={onToggleShuffle}
+                >
+                  <span>🔀 ערבוב שירים בבעלותי</span>
+                  <span className="toggle-state">{profile.shuffleTracks ? 'פעיל ✓' : 'כבוי'}</span>
+                </button>
+                <button
+                  type="button"
+                  id="shop-lyrics-btn"
+                  className={`music-toggle-card ${profile.showLyricsTicker ? 'active' : ''}`}
+                  onClick={onToggleLyricsTicker}
+                >
+                  <span>💬 שורות מהשיר</span>
+                  <span className="toggle-state">{profile.showLyricsTicker ? 'פעיל ✓' : 'כבוי'}</span>
+                </button>
+              </div>
+              {audioNeedsTap && (
+                <div className="status-banner error" id="shop-audio-tap-hint" role="status">
+                  🔊 הקישו שוב על ▶ להפעלת שמע
+                </div>
+              )}
+              {previewingTrackId && previewLyric && (
+                <div className="shop-preview-lyric" id="shop-preview-lyric" role="status">
+                  <span>♪</span>
+                  <span>{previewLyric}</span>
+                </div>
+              )}
+            </>
+          )}
+
           {category === 'upgrade'
             ? UPGRADE_DEFS.map((upg) => {
                 const currentLevel = profile.upgrades[upg.id] ?? 0;
@@ -194,11 +238,15 @@ export function ShopModal({
                 );
               })
             : filteredItems.map((item) => {
-                const owned = Boolean(item.isDefaultFree) || profile.ownedItems.includes(item.id);
-                const slot: CosmeticSlot = item.slot ?? (item.category as CosmeticSlot);
-                const equipped = profile.equipped[slot] === item.id;
-                const canAfford = profile.coinsBalance >= item.price;
                 const isMusic = item.category === 'music';
+                const owned = isMusic
+                  ? Boolean(item.isDefaultFree) || profile.ownedTracks.includes(item.id as MusicTrackId)
+                  : Boolean(item.isDefaultFree) || profile.ownedItems.includes(item.id);
+                const slot: CosmeticSlot = item.slot ?? (item.category as CosmeticSlot);
+                const equipped = isMusic
+                  ? profile.selectedTrack === item.id
+                  : profile.equipped[slot] === item.id;
+                const canAfford = profile.coinsBalance >= item.price;
                 const isPreviewing = isMusic && previewingTrackId === item.id;
 
                 return (
@@ -213,8 +261,17 @@ export function ShopModal({
                     <div className="shop-item-info">
                       <div className="shop-item-name">
                         {item.name}
-                        {item.isDefaultFree && <span className="free-tag">חינם</span>}
+                        {item.isDefaultFree ? (
+                          <span className="free-tag">חינם</span>
+                        ) : (
+                          isMusic && owned && <span className="owned-tag">בבעלותך</span>
+                        )}
                       </div>
+                      {isMusic && item.genreTag && (
+                        <div className="genre-bpm-tag" dir="ltr">
+                          {item.genreTag}
+                        </div>
+                      )}
                       <div className="shop-item-desc">{item.description}</div>
                     </div>
 
@@ -257,7 +314,7 @@ export function ShopModal({
                         </button>
                       ) : equipped ? (
                         isMusic ? (
-                          <span className="shop-active-pill">מושמע ✓</span>
+                          <span className="shop-active-pill">פעיל ✓</span>
                         ) : (
                           <button
                             type="button"

@@ -1,3 +1,4 @@
+import { DEFAULT_TRACK_ID } from '../game/shopCatalog';
 import { PlayerProfile, RunStats } from '../game/types';
 
 export type AchievementId =
@@ -58,7 +59,7 @@ export function evaluateAchievements(
   const newlyUnlocked: AchievementDef[] = [];
 
   // Count purchased items (excluding the default free music track)
-  const purchasedCount = profile.ownedItems.filter((id) => id !== 'track_hummus_groove').length;
+  const purchasedCount = profile.ownedItems.filter((id) => id !== DEFAULT_TRACK_ID).length;
   const bestDist = Math.max(profile.bestDistance, stats?.distance ?? 0);
 
   const checks: Record<AchievementId, boolean> = {

@@ -1,13 +1,16 @@
-import { COLLECTIBLE_META, COLLECTIBLE_ORDER, CollectibleKind, RunStats } from '../game/types';
+import { useEffect, useState } from 'react';
+import { SHOP_ITEMS } from '../game/shopCatalog';
+import { COLLECTIBLE_META, COLLECTIBLE_ORDER, CollectibleKind, PlayerProfile, RunStats } from '../game/types';
 import { GoogleGIcon, WhatsAppIcon } from './Icons';
 
 interface GameOverModalProps {
   stats: RunStats;
+  profile: PlayerProfile;
   itemDataUrls: Record<CollectibleKind, string>;
-  isGuest: boolean;
   onReplay: () => void;
   onOpenShop: () => void;
   onOpenFriends: () => void;
+  onOpenChest: () => void;
   onGoogleSignIn: () => Promise<void>;
   onHome: () => void;
 }
@@ -24,19 +27,52 @@ const CONFETTI_PIECES = Array.from({ length: 28 }, (_, i) => ({
 
 export function GameOverModal({
   stats,
+  profile,
   itemDataUrls,
-  isGuest,
   onReplay,
   onOpenShop,
   onOpenFriends,
+  onOpenChest,
   onGoogleSignIn,
   onHome,
 }: GameOverModalProps) {
+  const [animScore, setAnimScore] = useState(0);
+  const [animDist, setAnimDist] = useState(0);
+  const [animCoins, setAnimCoins] = useState(0);
+
+  useEffect(() => {
+    const start = performance.now();
+    const duration = 520;
+    let rafId = 0;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setAnimScore(Math.round(stats.score * eased));
+      setAnimDist(Math.round(stats.distance * eased));
+      setAnimCoins(Math.round(stats.coinsEarned * eased));
+      if (t < 1) {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [stats.score, stats.distance, stats.coinsEarned]);
+
   const headline = stats.isNewHighScore
-    ? 'וואו! אגדה על המזח!'
+    ? 'וואו! שיא חדש על המזח!'
     : stats.distance >= 250
       ? 'איזו ריצה מטורפת!'
       : 'אוי, נשפך החומוס!';
+
+  // Next Goal Progress Bar: cheapest locked Shop item or Music track
+  const nextLocked = SHOP_ITEMS.filter(
+    (item) => !item.isDefaultFree && !profile.ownedItems.includes(item.id) && item.price > 0
+  ).sort((a, b) => a.price - b.price)[0];
+
+  const goalPct = nextLocked
+    ? Math.min(100, Math.round((profile.coinsBalance / nextLocked.price) * 100))
+    : 100;
+  const coinsNeeded = nextLocked ? Math.max(0, nextLocked.price - profile.coinsBalance) : 0;
 
   const shareText = `🏆 עשיתי ${stats.score.toLocaleString('he-IL')} נקודות (${stats.distance} מ׳) ב-"לירוי ראן: מרוץ החומוס והדגים"! חושבים שתצליחו לעבור אותי? בואו לרוץ:\nhttps://liroygame.razzsagi2001.workers.dev`;
   const whatsappHref = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
@@ -79,13 +115,13 @@ export function GameOverModal({
           <div className="stat-box">
             <span className="stat-label">ניקוד סופי</span>
             <span className="stat-value" id="final-score">
-              {stats.score.toLocaleString('he-IL')}
+              {animScore.toLocaleString('he-IL')}
             </span>
           </div>
           <div className="stat-box">
             <span className="stat-label">מרחק</span>
-            <span className="stat-value" id="final-distance">
-              {stats.distance}m
+            <span className="stat-value" id="final-distance" style={{ whiteSpace: 'nowrap', fontSize: '0.95rem' }}>
+              {animDist} מ׳
             </span>
           </div>
           <div className="stat-box">
@@ -96,11 +132,41 @@ export function GameOverModal({
           </div>
           <div className="stat-box coins">
             <span className="stat-label">מטבעות</span>
-            <span className="stat-value" id="final-coins">
-              +{stats.coinsEarned}
+            <span className="stat-value" id="final-coins" dir="ltr">
+              +{animCoins}
             </span>
           </div>
         </div>
+
+        {nextLocked && (
+          <button type="button" className="next-goal-card" id="next-goal-card" onClick={onOpenShop}>
+            <div className="next-goal-head">
+              <span>
+                {nextLocked.badgeEmoji}{' '}
+                {coinsNeeded === 0
+                  ? `אפשר לפתוח עכשיו: ${nextLocked.name}!`
+                  : `עוד ${coinsNeeded} מטבעות לפתיחת ${nextLocked.name}`}
+              </span>
+              <span className="next-goal-pct">{goalPct}%</span>
+            </div>
+            <div className="next-goal-track">
+              <div className="next-goal-fill" style={{ width: `${goalPct}%` }} />
+            </div>
+          </button>
+        )}
+
+        {(profile.pendingChests ?? 0) > 0 && (
+          <button
+            type="button"
+            id="gameover-chest-btn"
+            className="btn-dock accent-gold"
+            style={{ width: '100%', marginBottom: 10 }}
+            onClick={onOpenChest}
+          >
+            <span>🧰</span>
+            <span>יש לך קופסת חומוס לפתיחה! ({profile.pendingChests})</span>
+          </button>
+        )}
 
         <div className="summary-section" aria-label="סיכום איסופים">
           <div className="summary-heading">מה לירוי אסף בריצה הזאת:</div>
@@ -117,7 +183,7 @@ export function GameOverModal({
 
         <div className="modal-actions">
           <button type="button" id="play-again-btn" className="btn-primary" onClick={onReplay}>
-            <span>רוץ שוב!</span>
+            <span>שחק שוב!</span>
           </button>
 
           <a
@@ -128,7 +194,7 @@ export function GameOverModal({
             rel="noopener noreferrer"
           >
             <WhatsAppIcon />
-            <span>אתגר חברים בוואטסאפ</span>
+            <span>אתגר בוואטסאפ</span>
           </a>
 
           <div className="start-dock">
@@ -142,7 +208,7 @@ export function GameOverModal({
             </button>
           </div>
 
-          {isGuest && (
+          {profile.isGuest && (
             <button
               type="button"
               id="gameover-google-btn"

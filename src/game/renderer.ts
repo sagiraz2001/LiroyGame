@@ -46,7 +46,7 @@ export function computeProjection(
     centerX: width * 0.5,
     yHorizon: height * (0.30 - turboZoom * 0.025 + cameraLift * 0.015),
     yPlayer: height * (0.835 + cameraLift * 0.012),
-    focal: 18 - turboZoom * 3.8,
+    focal: 22 - turboZoom * 3.0,
     zMax: 112,
     trackWidthBottom,
   };
@@ -83,6 +83,11 @@ export interface RenderState {
   turboZoom: number;
   speedRatio: number;
   feverActive: boolean;
+  goldenRushActive?: boolean;
+  boostExpiring?: boolean;
+  beatPulse?: number;
+  recordGateZ?: number | null;
+  recordGateLabel?: string;
   player: PlayerState;
   equippedGear: EquippedGear;
   obstacles: ObstacleEntity[];
@@ -107,6 +112,7 @@ interface EnvTheme {
   sunYFactor: number;
   nightFactor: number; // 0 in day/sunset, 0..1 in neon night
   sunsetFactor: number;
+  stormFactor: number;
   islandColorA: string;
   islandColorB: string;
 }
@@ -138,12 +144,12 @@ function computeEnvTheme(distance: number, isTitleDemo: boolean): EnvTheme {
       sunYFactor: 0.38,
       nightFactor: 0,
       sunsetFactor: 0,
+      stormFactor: 0,
       islandColorA: '#22a06b',
       islandColorB: '#15803d',
     };
   }
   if (distance < 520) {
-    // Transition Day -> Golden Sunset (240..360), stay Sunset (360..520)
     const t = Math.min(1, (distance - 240) / 120);
     return {
       skyTop: lerpHex('#0284c7', '#3b0764', t),
@@ -157,36 +163,60 @@ function computeEnvTheme(distance: number, isTitleDemo: boolean): EnvTheme {
       sunYFactor: lerpNum(0.38, 0.82, t),
       nightFactor: 0,
       sunsetFactor: t,
+      stormFactor: 0,
       islandColorA: lerpHex('#22a06b', '#4c1d95', t),
       islandColorB: lerpHex('#15803d', '#312e81', t),
     };
   }
-  // Transition Sunset -> Neon Night (520..660), stay Neon Night (660+)
-  const t = Math.min(1, (distance - 520) / 140);
+  if (distance < 850) {
+    const t = Math.min(1, (distance - 520) / 140);
+    return {
+      skyTop: lerpHex('#3b0764', '#020617', t),
+      skyMid: lerpHex('#db2777', '#0f172a', t),
+      skyLow: lerpHex('#fb923c', '#1e1b4b', t),
+      skyHorizon: lerpHex('#fde047', '#0891b2', t),
+      oceanTop: lerpHex('#ea580c', '#082f49', t),
+      oceanMid: lerpHex('#0e7490', '#0c4a6e', t),
+      oceanBottom: lerpHex('#1e1b4b', '#020617', t),
+      sunColor: lerpHex('#fb923c', '#e0f2fe', t),
+      sunYFactor: lerpNum(0.82, 0.34, t),
+      nightFactor: t,
+      sunsetFactor: 1 - t,
+      stormFactor: 0,
+      islandColorA: lerpHex('#4c1d95', '#0f172a', t),
+      islandColorB: lerpHex('#312e81', '#020617', t),
+    };
+  }
+  // Electric Sea Storm (850m+)
+  const t = Math.min(1, (distance - 850) / 120);
   return {
-    skyTop: lerpHex('#3b0764', '#020617', t),
-    skyMid: lerpHex('#db2777', '#0f172a', t),
-    skyLow: lerpHex('#fb923c', '#1e1b4b', t),
-    skyHorizon: lerpHex('#fde047', '#0891b2', t),
-    oceanTop: lerpHex('#ea580c', '#082f49', t),
-    oceanMid: lerpHex('#0e7490', '#0c4a6e', t),
-    oceanBottom: lerpHex('#1e1b4b', '#020617', t),
-    sunColor: lerpHex('#fb923c', '#e0f2fe', t),
-    sunYFactor: lerpNum(0.82, 0.34, t),
-    nightFactor: t,
-    sunsetFactor: 1 - t,
-    islandColorA: lerpHex('#4c1d95', '#0f172a', t),
-    islandColorB: lerpHex('#312e81', '#020617', t),
+    skyTop: lerpHex('#020617', '#0a0f29', t),
+    skyMid: lerpHex('#0f172a', '#1e1b4b', t),
+    skyLow: lerpHex('#1e1b4b', '#0e7490', t),
+    skyHorizon: lerpHex('#0891b2', '#22d3ee', t),
+    oceanTop: lerpHex('#082f49', '#0369a1', t),
+    oceanMid: lerpHex('#0c4a6e', '#075985', t),
+    oceanBottom: '#020617',
+    sunColor: '#67e8f9',
+    sunYFactor: 0.34,
+    nightFactor: 1,
+    sunsetFactor: 0,
+    stormFactor: t,
+    islandColorA: '#0f172a',
+    islandColorB: '#020617',
   };
 }
 
 const COLLECTIBLE_GLOW: Record<RunCollectibleKind, string> = {
   hummus: 'rgba(250, 204, 21, 0.55)',
-  banana: 'rgba(253, 224, 71, 0.36)',
-  eggplant: 'rgba(192, 132, 252, 0.48)',
+  banana: 'rgba(253, 224, 71, 0.42)',
+  eggplant: 'rgba(192, 132, 252, 0.52)',
   beans: 'rgba(251, 146, 60, 0.52)',
   fish: 'rgba(56, 189, 248, 0.55)',
   coin: 'rgba(254, 240, 138, 0.65)',
+  hover_hummus: 'rgba(34, 197, 94, 0.65)',
+  giant_banana: 'rgba(250, 204, 21, 0.75)',
+  super_magnet: 'rgba(34, 211, 238, 0.68)',
 };
 
 export function renderGame(
@@ -217,14 +247,37 @@ export function renderGame(
   // 2. Sparkling Ocean & Water Ripples & Buoys
   drawOceanAndWaves(ctx, proj, time, distance, state.buoys, env);
 
-  // 3. Wooden Fishing Pier Track & Posts (with Neon Night lights!)
+  // 3. Wooden Fishing Pier Track & Posts (with Neon Night lights & beat pulse!)
+  const beatPulse = state.beatPulse ?? 0;
   ctx.save();
   ctx.translate(pierSway, 0);
-  drawPierDeck(ctx, proj, distance, time, player.turboTimer > 0, feverActive, env);
+  drawPierDeck(
+    ctx,
+    proj,
+    distance,
+    time,
+    player.turboTimer > 0,
+    feverActive || Boolean(state.goldenRushActive),
+    env,
+    beatPulse
+  );
 
   // 4. Depth-sorted entities + Articulated Leroy at z=0
   type DrawItem = { z: number; draw: () => void };
   const drawList: DrawItem[] = [];
+
+  if (
+    typeof state.recordGateZ === 'number' &&
+    state.recordGateZ > -3 &&
+    state.recordGateZ < proj.zMax
+  ) {
+    const gateZ = state.recordGateZ;
+    drawList.push({
+      z: gateZ,
+      draw: () =>
+        drawRecordGate(ctx, proj, gateZ, state.recordGateLabel ?? '🏆 שער השיא!', time),
+    });
+  }
 
   for (const c of state.collectibles) {
     if (c.collected || c.z > proj.zMax || c.z < -6) continue;
@@ -271,13 +324,13 @@ export function renderGame(
   }
   ctx.restore();
 
-  // 5. Fever Mode ("טירוף חומוס") golden/neon edge aura
+  // 5. Sleek subtle Fever Mode ("טירוף חומוס") outer edge aura
   if (feverActive) {
-    const pulse = 0.28 + Math.sin(time * 10) * 0.1;
+    const pulse = 0.1 + Math.sin(time * 8) * 0.04;
     const edgeGrad = ctx.createRadialGradient(
       width * 0.5,
       height * 0.55,
-      Math.min(width, height) * 0.34,
+      Math.min(width, height) * 0.44,
       width * 0.5,
       height * 0.55,
       Math.max(width, height) * 0.72
@@ -288,10 +341,27 @@ export function renderGame(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // 6. High-speed & Turbo speed lines around edges
-  if (player.turboTimer > 0 || feverActive || (!state.isTitleDemo && speedRatio > 0.55)) {
+  // 5b. Final 0.8s boost-ending amber/red edge warning pulse
+  if (state.boostExpiring) {
+    const warnPulse = 0.18 + Math.abs(Math.sin(time * 16)) * 0.12;
+    const warnGrad = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.5,
+      Math.min(width, height) * 0.38,
+      width * 0.5,
+      height * 0.5,
+      Math.max(width, height) * 0.72
+    );
+    warnGrad.addColorStop(0, 'rgba(249, 115, 22, 0)');
+    warnGrad.addColorStop(1, `rgba(249, 115, 22, ${warnPulse.toFixed(2)})`);
+    ctx.fillStyle = warnGrad;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // 6. Subtle outer-margin speed lines only during boost / peak speed
+  if (player.turboTimer > 0 || feverActive || (!state.isTitleDemo && speedRatio > 0.72)) {
     const intensity =
-      player.turboTimer > 0 || feverActive ? 1 : Math.min(0.6, (speedRatio - 0.55) * 1.35);
+      player.turboTimer > 0 || feverActive ? 0.85 : Math.min(0.45, (speedRatio - 0.72) * 1.5);
     drawSpeedLines(ctx, width, height, time, intensity);
   }
 
@@ -591,7 +661,8 @@ function drawPierDeck(
   time: number,
   turboActive: boolean,
   feverActive: boolean,
-  env: EnvTheme
+  env: EnvTheme,
+  beatPulse = 0
 ): void {
   const farLeft = project(proj, -1.5, proj.zMax, 0);
   const farRight = project(proj, 1.5, proj.zMax, 0);
@@ -671,8 +742,8 @@ function drawPierDeck(
 
   if (turboActive || feverActive) {
     const sheen = ctx.createLinearGradient(0, proj.yHorizon, 0, proj.height);
-    sheen.addColorStop(0, feverActive ? 'rgba(250, 204, 21, 0.24)' : 'rgba(34, 211, 238, 0.2)');
-    sheen.addColorStop(1, feverActive ? 'rgba(34, 211, 238, 0.26)' : 'rgba(250, 204, 21, 0.24)');
+    sheen.addColorStop(0, feverActive ? 'rgba(250, 204, 21, 0.08)' : 'rgba(34, 211, 238, 0.08)');
+    sheen.addColorStop(1, feverActive ? 'rgba(34, 211, 238, 0.1)' : 'rgba(250, 204, 21, 0.09)');
     ctx.fillStyle = sheen;
     ctx.beginPath();
     ctx.moveTo(farLeft.x, farLeft.y);
@@ -772,13 +843,16 @@ function drawPierDeck(
       ctx.fillStyle = env.nightFactor > 0.35 ? '#22d3ee' : '#e7d0a6';
       ctx.fillRect(p.x - postW * 0.55, p.y - postH * 0.76, postW * 1.1, 7 * s);
 
-      if (env.nightFactor > 0.2) {
-        const lampGlow = 0.45 + 0.35 * Math.sin(time * 5 + i);
-        const lampColor = i % 2 === 0 ? `rgba(34, 211, 238, ${lampGlow * env.nightFactor})` : `rgba(250, 204, 21, ${lampGlow * env.nightFactor})`;
+      if (env.nightFactor > 0.2 || beatPulse > 0.15) {
+        const lampGlow = (0.42 + 0.32 * Math.sin(time * 5 + i)) * env.nightFactor + beatPulse * 0.45;
+        const lampColor =
+          i % 2 === 0
+            ? `rgba(34, 211, 238, ${Math.min(0.95, lampGlow)})`
+            : `rgba(250, 204, 21, ${Math.min(0.95, lampGlow)})`;
         ctx.save();
         ctx.fillStyle = lampColor;
         ctx.beginPath();
-        ctx.arc(p.x, p.y - postH - 3 * s, 11 * s, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y - postH - 3 * s, (10 + beatPulse * 5) * s, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = i % 2 === 0 ? '#67e8f9' : '#fef08a';
         ctx.beginPath();
@@ -790,6 +864,59 @@ function drawPierDeck(
   }
 }
 
+function drawRecordGate(
+  ctx: CanvasRenderingContext2D,
+  proj: Projection,
+  z: number,
+  label: string,
+  time: number
+): void {
+  const left = project(proj, -1.48, z, 0);
+  const right = project(proj, 1.48, z, 0);
+  const topLeft = project(proj, -1.48, z, 2.05);
+  const topRight = project(proj, 1.48, z, 2.05);
+  const s = left.scale;
+  const pulse = 0.75 + 0.25 * Math.sin(time * 7);
+
+  ctx.save();
+  // Glowing neon archway pillars
+  ctx.strokeStyle = `rgba(34, 211, 238, ${pulse})`;
+  ctx.lineWidth = Math.max(3, 12 * s);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(left.x, left.y);
+  ctx.lineTo(topLeft.x, topLeft.y);
+  ctx.lineTo(topRight.x, topRight.y);
+  ctx.lineTo(right.x, right.y);
+  ctx.stroke();
+
+  // Inner gold highlight
+  ctx.strokeStyle = `rgba(250, 204, 21, ${0.88 * pulse})`;
+  ctx.lineWidth = Math.max(1.5, 4.5 * s);
+  ctx.stroke();
+
+  // Banner pill at top of archway
+  const midX = (topLeft.x + topRight.x) * 0.5;
+  const midY = (topLeft.y + topRight.y) * 0.5;
+  const bannerW = Math.max(96, Math.abs(topRight.x - topLeft.x) * 0.74);
+  const bannerH = Math.max(22, 34 * s);
+
+  ctx.fillStyle = 'rgba(8, 17, 34, 0.9)';
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = Math.max(1.5, 2.5 * s);
+  ctx.beginPath();
+  ctx.roundRect(midX - bannerW / 2, midY - bannerH / 2, bannerW, bannerH, 10 * s);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#fef08a';
+  ctx.font = `900 ${Math.max(10, Math.round(16 * s))}px Rubik, Heebo, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, midX, midY);
+  ctx.restore();
+}
+
 function drawCollectible(
   ctx: CanvasRenderingContext2D,
   proj: Projection,
@@ -798,98 +925,242 @@ function drawCollectible(
   time: number,
   player: PlayerState
 ): void {
-  const bob = Math.sin(time * 5.2 + c.bobPhase) * 0.085;
+  const isAerial = c.yWorld >= 0.72;
+  const isAerialFish = c.kind === 'fish' && isAerial;
+  const bob = isAerialFish
+    ? Math.sin(time * 6.4 + c.bobPhase) * 0.11
+    : Math.sin(time * 5.0 + c.bobPhase) * (isAerial ? 0.08 : 0.045);
+
   const ground = project(proj, c.laneX, c.z, 0);
   const pos = project(proj, c.laneX, c.z, c.yWorld + bob);
   const s = pos.scale;
+  const isCoin = c.kind === 'coin';
+  const iconSize = (isCoin ? 52 : c.kind === 'banana' ? 64 : 74) * s * (c.isGolden ? 1.12 : 1);
 
-  const heightShrink = Math.max(0.42, 1 - c.yWorld * 0.42);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-  ctx.beginPath();
-  ctx.ellipse(
-    ground.x,
-    ground.y,
-    25 * ground.scale * heightShrink,
-    8.5 * ground.scale * heightShrink,
-    0,
-    0,
-    Math.PI * 2
-  );
-  ctx.fill();
-
-  if (c.kind === 'fish' && c.yWorld > 0.35) {
-    const pulse = (time * 1.8 + c.bobPhase) % 1;
-    ctx.strokeStyle = `rgba(56, 189, 248, ${(1 - pulse) * 0.72})`;
-    ctx.lineWidth = Math.max(1, 2.5 * ground.scale);
+  // 1. Detached ground shadow firmly anchored on the pier planks directly beneath the item
+  if (isAerial) {
+    const altFactor = Math.max(0.36, 1 - c.yWorld * 0.26);
+    const rx = 24 * ground.scale * altFactor;
+    const ry = 8.2 * ground.scale * altFactor;
+    // Soft outer penumbra + crisp core anchor
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
     ctx.beginPath();
-    ctx.ellipse(
-      ground.x,
-      ground.y,
-      (16 + pulse * 26) * ground.scale,
-      (5 + pulse * 9) * ground.scale,
-      0,
-      0,
-      Math.PI * 2
-    );
-    ctx.stroke();
+    ctx.ellipse(ground.x, ground.y, rx * 1.25, ry * 1.25, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.44)';
+    ctx.beginPath();
+    ctx.ellipse(ground.x, ground.y, rx * 0.78, ry * 0.78, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Expanding target ripple on pier planks beneath aerial fish
+    if (isAerialFish) {
+      const pulse = (time * 1.7 + c.bobPhase) % 1;
+      ctx.strokeStyle = c.isGolden
+        ? `rgba(250, 204, 21, ${((1 - pulse) * 0.78).toFixed(2)})`
+        : `rgba(56, 189, 248, ${((1 - pulse) * 0.82).toFixed(2)})`;
+      ctx.lineWidth = Math.max(1.2, 2.4 * ground.scale);
+      ctx.beginPath();
+      ctx.ellipse(
+        ground.x,
+        ground.y,
+        (14 + pulse * 24) * ground.scale,
+        (4.5 + pulse * 8.5) * ground.scale,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.stroke();
+    }
+
+    // 2. Vertical elevation tether + light column + rising ▲ air chevrons (shadow -> hovering item)
+    const topY = pos.y - iconSize * 0.04;
+    const botY = ground.y - 2 * ground.scale;
+    const span = botY - topY;
+    if (span > 8 * s) {
+      const colGrad = ctx.createLinearGradient(ground.x, botY, pos.x, topY);
+      if (c.isGolden) {
+        colGrad.addColorStop(0, 'rgba(250, 204, 21, 0.05)');
+        colGrad.addColorStop(1, 'rgba(250, 204, 21, 0.22)');
+      } else {
+        colGrad.addColorStop(0, 'rgba(56, 189, 248, 0.05)');
+        colGrad.addColorStop(1, 'rgba(56, 189, 248, 0.2)');
+      }
+      ctx.save();
+      ctx.strokeStyle = colGrad;
+      ctx.lineWidth = Math.max(3, 8.5 * s);
+      ctx.beginPath();
+      ctx.moveTo(ground.x, botY);
+      ctx.lineTo(pos.x, topY);
+      ctx.stroke();
+
+      // Animated rising dotted glow line
+      ctx.strokeStyle = c.isGolden
+        ? 'rgba(254, 240, 138, 0.68)'
+        : 'rgba(125, 211, 252, 0.68)';
+      ctx.lineWidth = Math.max(1.4, 2.4 * s);
+      ctx.setLineDash([5 * s, 5 * s]);
+      ctx.lineDashOffset = time * 28 * s;
+      ctx.beginPath();
+      ctx.moveTo(ground.x, botY);
+      ctx.lineTo(pos.x, topY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 3 rising ▲ air chevrons connecting ground shadow upward to the hovering fish
+      if (isAerialFish && s > 0.25) {
+        const chevW = 6 * s;
+        ctx.lineWidth = Math.max(1.2, 2.0 * s);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let i = 0; i < 3; i++) {
+          const p = (time * 1.15 + i * 0.33 + c.bobPhase) % 1;
+          const cy = botY - p * span;
+          const alpha = Math.sin(p * Math.PI) * 0.85;
+          ctx.strokeStyle = c.isGolden
+            ? `rgba(254, 240, 138, ${alpha.toFixed(2)})`
+            : `rgba(186, 230, 253, ${alpha.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.moveTo(pos.x - chevW, cy + chevW * 0.65);
+          ctx.lineTo(pos.x, cy - chevW * 0.45);
+          ctx.lineTo(pos.x + chevW, cy + chevW * 0.65);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+  } else {
+    // Tight grounded contact shadow directly beneath ground-level items
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(ground.x, ground.y, 21 * ground.scale, 6.8 * ground.scale, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  if (c.magnetized && player.turboTimer > 0) {
+  // Curved magnetic energy beam for BOTH Turbo (gold) and Super Magnet (cyan)
+  if (c.magnetized && (player.turboTimer > 0 || player.magnetTimer > 0)) {
     const pPos = project(proj, player.laneX, 0, player.y + 0.5);
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.58)';
-    ctx.lineWidth = Math.max(1.5, 4 * s);
-    ctx.setLineDash([6, 6]);
+    const midX = (pos.x + pPos.x) * 0.5;
+    const midY = Math.min(pos.y, pPos.y) - 24 * s;
+    ctx.save();
+    ctx.strokeStyle =
+      player.turboTimer > 0 ? 'rgba(250, 204, 21, 0.52)' : 'rgba(34, 211, 238, 0.58)';
+    ctx.lineWidth = Math.max(1.4, 2.8 * s);
+    ctx.setLineDash([6, 5]);
     ctx.beginPath();
-    ctx.moveTo(pos.x, pos.y);
-    ctx.lineTo(pPos.x, pPos.y);
+    ctx.moveTo(pos.x, pos.y - iconSize * 0.36);
+    ctx.quadraticCurveTo(midX, midY, pPos.x, pPos.y);
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.restore();
   }
 
-  const isCoin = c.kind === 'coin';
-  const iconSize = (isCoin ? 56 : c.kind === 'banana' ? 68 : 76) * s * (c.isGolden ? 1.15 : 1);
-
-  const glowR = iconSize * 0.76;
-  const glow = ctx.createRadialGradient(
-    pos.x,
-    pos.y - iconSize * 0.36,
-    2,
-    pos.x,
-    pos.y - iconSize * 0.36,
-    glowR
-  );
-  glow.addColorStop(0, c.isGolden ? 'rgba(254, 240, 138, 0.92)' : COLLECTIBLE_GLOW[c.kind]);
-  glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  // Subtle radial glow halo (blue-gold dual halo for aerial fish!)
+  const itemCy = pos.y - iconSize * 0.36;
+  const glowR = iconSize * (isAerialFish ? 0.88 : 0.68);
+  const glow = ctx.createRadialGradient(pos.x, itemCy, 2, pos.x, itemCy, glowR);
+  if (c.isGolden) {
+    glow.addColorStop(0, 'rgba(254, 240, 138, 0.88)');
+    glow.addColorStop(0.55, 'rgba(250, 204, 21, 0.32)');
+    glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  } else if (isAerialFish) {
+    glow.addColorStop(0, 'rgba(186, 230, 253, 0.68)');
+    glow.addColorStop(0.45, 'rgba(56, 189, 248, 0.34)');
+    glow.addColorStop(0.78, 'rgba(250, 204, 21, 0.24)');
+    glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  } else {
+    glow.addColorStop(0, COLLECTIBLE_GLOW[c.kind]);
+    glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  }
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(pos.x, pos.y - iconSize * 0.36, glowR, 0, Math.PI * 2);
+  ctx.arc(pos.x, itemCy, glowR, 0, Math.PI * 2);
   ctx.fill();
 
   if (c.isGolden) {
-    ctx.strokeStyle = '#fef08a';
-    ctx.lineWidth = Math.max(2, 4 * s);
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.85)';
+    ctx.lineWidth = Math.max(1.6, 2.8 * s);
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y - iconSize * 0.38, iconSize * 0.56, 0, Math.PI * 2);
+    ctx.arc(pos.x, itemCy, iconSize * 0.54, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  const sprite = c.kind === 'coin' ? assets.coinSprite : assets.items[c.kind];
+  // Orbiting micro-sparkles around aerial fish
+  if (isAerialFish && s > 0.28) {
+    for (let i = 0; i < 3; i++) {
+      const ang = time * 3.4 + c.bobPhase + (i * Math.PI * 2) / 3;
+      const sx = pos.x + Math.cos(ang) * iconSize * 0.52;
+      const sy = itemCy + Math.sin(ang) * iconSize * 0.36;
+      ctx.fillStyle = i % 2 === 0 ? '#fef08a' : '#e0f2fe';
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(1.4, 2.6 * s), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   ctx.save();
-  ctx.translate(pos.x, pos.y - iconSize * 0.36);
+  ctx.translate(pos.x, itemCy);
 
   if (isCoin) {
-    // Crisp 3D coin-spin illusion!
     const spinX = Math.max(0.22, Math.abs(Math.cos(time * 4.8 + c.bobPhase)));
     ctx.scale(spinX, 1);
+  } else if (isAerialFish) {
+    // Lively mid-air flapping wiggle
+    const wobble = Math.sin(time * 9.2 + c.bobPhase) * 0.16;
+    const flapX = 1 + Math.sin(time * 14 + c.bobPhase) * 0.06;
+    ctx.rotate(wobble);
+    ctx.scale(flapX, 1);
   } else {
-    const wobble = Math.sin(time * 4.2 + c.bobPhase) * 0.08;
+    const wobble = Math.sin(time * 4.2 + c.bobPhase) * 0.06;
     ctx.rotate(wobble);
   }
 
-  if (c.isGolden) {
-    ctx.filter = 'brightness(1.2) saturate(1.5) drop-shadow(0 0 8px #facc15)';
+  if (c.kind === 'hover_hummus') {
+    const r = iconSize * 0.48;
+    ctx.fillStyle = '#fef3c7';
+    ctx.strokeStyle = '#22c55e';
+    ctx.lineWidth = Math.max(2, 3.2 * s);
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.15, r, r * 0.48, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#eab308';
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.08, r * 0.65, r * 0.25, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#16a34a';
+    ctx.beginPath();
+    ctx.arc(0, r * 0.06, r * 0.16, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (c.kind === 'giant_banana') {
+    const r = iconSize * 0.54;
+    ctx.fillStyle = '#facc15';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = Math.max(2, 3 * s);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0.35, Math.PI * 1.15);
+    ctx.quadraticCurveTo(-r * 0.15, r * 0.22, r * 0.85, r * 0.3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (c.kind === 'super_magnet') {
+    const r = iconSize * 0.4;
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = Math.max(4, 9 * s);
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, Math.PI, 0, false);
+    ctx.stroke();
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(-r - 4.5 * s, 0, 9 * s, r * 0.65);
+    ctx.fillRect(r - 4.5 * s, 0, 9 * s, r * 0.65);
+  } else {
+    const sprite = c.kind === 'coin' ? assets.coinSprite : assets.items[c.kind];
+    if (c.isGolden) {
+      ctx.filter = 'brightness(1.2) saturate(1.45) drop-shadow(0 0 6px #facc15)';
+    }
+    ctx.drawImage(sprite, -iconSize / 2, -iconSize / 2, iconSize, iconSize);
   }
-  ctx.drawImage(sprite, -iconSize / 2, -iconSize / 2, iconSize, iconSize);
   ctx.restore();
 }
 
@@ -919,13 +1190,15 @@ function drawObstacle(
   ctx.lineWidth = Math.max(1.5, 3.4 * s);
 
   if (!o.smashed) {
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
     ctx.beginPath();
     ctx.ellipse(0, 3 * s, w * 0.52, 11 * s, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  if (o.kind === 'low') {
+  if (o.kind === 'ramp') {
+    drawRampObstacle(ctx, w, s, time);
+  } else if (o.kind === 'low') {
     drawLowObstacle(ctx, w, s, o.variant, time);
   } else if (o.kind === 'high') {
     drawHighObstacle(ctx, w, s, o.variant, time);
@@ -1252,6 +1525,63 @@ function drawFullObstacle(
       ctx.fillText('דגים', 0, -h * 0.24);
     }
   }
+
+  // Unmistakable red/white diagonal hazard barricade strip across Full Blockers!
+  const barY = -h * 0.62;
+  const barH = 14 * s;
+  ctx.save();
+  ctx.fillStyle = '#dc2626';
+  ctx.beginPath();
+  ctx.roundRect(-w * 0.48, barY, w * 0.96, barH, 4 * s);
+  ctx.fill();
+  ctx.clip();
+  ctx.fillStyle = '#ffffff';
+  for (let i = -3; i < 6; i++) {
+    const sx = -w * 0.5 + i * (18 * s);
+    ctx.beginPath();
+    ctx.moveTo(sx, barY);
+    ctx.lineTo(sx + 9 * s, barY);
+    ctx.lineTo(sx + 2 * s, barY + barH);
+    ctx.lineTo(sx - 7 * s, barY + barH);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  ctx.strokeStyle = '#7f1d1d';
+  ctx.lineWidth = Math.max(1.5, 2.4 * s);
+  ctx.strokeRect(-w * 0.48, barY, w * 0.96, barH);
+}
+
+function drawRampObstacle(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  s: number,
+  time: number
+): void {
+  const h = w * 0.48;
+  const pulse = 0.65 + 0.35 * Math.sin(time * 9);
+  ctx.fillStyle = '#0f766e';
+  ctx.strokeStyle = `rgba(34, 211, 238, ${pulse})`;
+  ctx.lineWidth = Math.max(2, 3.6 * s);
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.46, 0);
+  ctx.lineTo(w * 0.46, 0);
+  ctx.lineTo(w * 0.4, -h);
+  ctx.lineTo(-w * 0.4, -h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Glowing green/cyan launch arrows
+  ctx.strokeStyle = `rgba(134, 239, 172, ${pulse})`;
+  ctx.lineWidth = Math.max(2, 4 * s);
+  for (const dy of [-h * 0.25, -h * 0.62]) {
+    ctx.beginPath();
+    ctx.moveTo(-12 * s, dy + 6 * s);
+    ctx.lineTo(0, dy - 6 * s);
+    ctx.lineTo(12 * s, dy + 6 * s);
+    ctx.stroke();
+  }
 }
 
 function drawSpeedLines(
@@ -1262,18 +1592,18 @@ function drawSpeedLines(
   intensity = 1
 ): void {
   ctx.save();
-  ctx.strokeStyle = `rgba(224, 242, 254, ${(0.38 * intensity).toFixed(2)})`;
-  ctx.lineWidth = 2.6 + intensity * 0.8;
+  ctx.strokeStyle = `rgba(224, 242, 254, ${(0.18 * intensity).toFixed(2)})`;
+  ctx.lineWidth = 1.4;
   ctx.lineCap = 'round';
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 8; i++) {
     const side = i % 2 === 0 ? 0 : 1;
-    const progress = (time * (3.8 + intensity * 1.4) + i * 0.31) % 1;
-    const x = side === 0 ? width * (0.04 + progress * 0.14) : width * (0.96 - progress * 0.14);
-    const y = height * ((i * 0.17 + progress * 0.6) % 1);
-    const len = 45 + (i % 3) * 28;
+    const progress = (time * (3.2 + intensity * 1.1) + i * 0.37) % 1;
+    const x = side === 0 ? width * (0.015 + progress * 0.045) : width * (0.985 - progress * 0.045);
+    const y = height * ((i * 0.21 + progress * 0.55) % 1);
+    const len = 30 + (i % 3) * 18;
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.lineTo(x + (side === 0 ? -12 : 12), y + len);
+    ctx.lineTo(x + (side === 0 ? -4 : 4), y + len);
     ctx.stroke();
   }
   ctx.restore();
@@ -1289,7 +1619,7 @@ function drawParticles(ctx: CanvasRenderingContext2D, particles: Particle[]): vo
     ctx.fillStyle = p.color;
     if (p.stroke) {
       ctx.strokeStyle = p.stroke;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.2;
     }
 
     switch (p.shape) {
@@ -1297,13 +1627,9 @@ function drawParticles(ctx: CanvasRenderingContext2D, particles: Particle[]): vo
         ctx.beginPath();
         ctx.arc(0, 0, p.size, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+        ctx.lineWidth = 1.2;
         ctx.stroke();
-        ctx.fillStyle = 'rgba(255,255,255,0.75)';
-        ctx.beginPath();
-        ctx.arc(-p.size * 0.32, -p.size * 0.32, p.size * 0.28, 0, Math.PI * 2);
-        ctx.fill();
         break;
       case 'rect':
         ctx.fillRect(-p.size / 2, -p.size * 0.35, p.size, p.size * 0.7);
@@ -1342,18 +1668,18 @@ function drawParticles(ctx: CanvasRenderingContext2D, particles: Particle[]): vo
 function drawFloatingTexts(ctx: CanvasRenderingContext2D, texts: FloatingText[]): void {
   for (const ft of texts) {
     const t = 1 - ft.life / ft.maxLife;
-    const alpha = t < 0.7 ? 1 : Math.max(0, 1 - (t - 0.7) / 0.3);
-    const pop = t < 0.14 ? 0.65 + (t / 0.14) * 0.52 : 1.0;
+    const alpha = t < 0.62 ? 1 : Math.max(0, 1 - (t - 0.62) / 0.38);
+    const pop = t < 0.16 ? 0.8 + (t / 0.16) * 0.28 : 1.0;
     const hasHebrew = /[\u0590-\u05FF]/.test(ft.text);
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.translate(ft.x, ft.y);
     ctx.scale(ft.scale * pop, ft.scale * pop);
-    ctx.font = '900 24px Rubik, Heebo, system-ui, sans-serif';
+    ctx.font = '800 16px Rubik, Heebo, system-ui, sans-serif';
     ctx.direction = hasHebrew ? 'rtl' : 'ltr';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 3.5;
     ctx.lineJoin = 'round';
     ctx.strokeStyle = ft.stroke;
     ctx.strokeText(ft.text, 0, 0);

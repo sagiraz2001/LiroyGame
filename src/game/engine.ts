@@ -2,8 +2,15 @@ import { updateLeroyAnimation } from './animation';
 import { GameAssets, getAssetsSummary } from './assets';
 import { SoundEngine } from './audio';
 import { computeProjection, project, renderGame } from './renderer';
-import { EquippedGear, MusicTrackId, UpgradeLevels } from './shopCatalog';
-import { computeBaseSpeed, getDifficultyPhase, Spawner } from './spawner';
+import { DEFAULT_TRACK_ID, EquippedGear, MusicTrackId, UpgradeLevels } from './shopCatalog';
+import {
+  BASE_START_SPEED,
+  computeBaseSpeed,
+  getDifficultyPhase,
+  MAX_BOOST_SPEED,
+  MAX_RUN_SPEED,
+  Spawner,
+} from './spawner';
 import {
   CloudEntity,
   CollectibleEntity,
@@ -21,8 +28,24 @@ import {
   SeagullEntity,
 } from './types';
 
-const TURBO_DURATION = 4.5;
-const COMBO_WINDOW = 2.8;
+const TURBO_BASE_DURATION = 3.0;
+const FEVER_BASE_DURATION = 3.8;
+const HOVER_DURATION = 3.6;
+const GOLDEN_RUSH_DURATION = 4.5;
+const GIANT_BANANA_DURATION = 4.0;
+const MAGNET_DURATION = 6.0;
+
+const GLOBAL_BOOST_COOLDOWN_TIME = 21.0;
+const GLOBAL_BOOST_COOLDOWN_DIST = 290;
+const BOOST_WARNING_WINDOW = 0.8;
+
+const COMBO_WINDOW = 2.6;
+const MAX_FLOATING_TEXTS = 2;
+const MAX_PARTICLES = 40;
+const FLOATING_TEXT_LIFE = 0.55;
+const DELTA_POPUP_DURATION = 0.7;
+const EVENT_BANNER_DURATION = 1.6;
+const MILESTONE_STEP = 500;
 
 // Snappy asymmetric jump physics (high clearance, crisp landing!)
 const JUMP_IMPULSE = 9.0;
@@ -32,14 +55,14 @@ const GRAVITY_DOWN = 49.0;
 const FAST_FALL_VY = -24.0;
 const COYOTE_TIME = 0.085;
 const INPUT_BUFFER_WINDOW = 0.13;
-const SLIDE_DURATION = 0.62;
-const SLIDE_GRACE = 0.085;
+const SLIDE_DURATION = 0.6;
+const SLIDE_GRACE = 0.055;
 const LANE_SWITCH_SPEED = 18.0;
 
 function computeMultiplier(comboCount: number): number {
-  if (comboCount >= 19) return 5;
-  if (comboCount >= 13) return 4;
-  if (comboCount >= 8) return 3;
+  if (comboCount >= 22) return 5;
+  if (comboCount >= 15) return 4;
+  if (comboCount >= 9) return 3;
   if (comboCount >= 4) return 2;
   return 1;
 }
@@ -74,7 +97,11 @@ function createInitialPlayer(): PlayerState {
     invulnTimer: 0,
     turboCharge: 0,
     turboTimer: 0,
-    turboDuration: TURBO_DURATION,
+    turboDuration: TURBO_BASE_DURATION,
+    hoverBoardTimer: 0,
+    giantBananaTimer: 0,
+    magnetTimer: 0,
+    rimFlashTimer: 0,
     crashProgress: 0,
   };
 }
@@ -104,7 +131,7 @@ export class GameEngine {
   private dpr = 1;
 
   private distance = 0;
-  private nextMilestone = 100;
+  private nextMilestone = MILESTONE_STEP;
   private bonusScore = 0;
   private coinsEarned = 0;
   private walletCoins = 0;
@@ -121,7 +148,37 @@ export class GameEngine {
   private obstaclesJumped = 0;
   private feverProgress = 0;
   private feverTimer = 0;
-  private feverDuration = 5.0;
+  private feverDuration = FEVER_BASE_DURATION;
+
+  // Anti-chaining global boost cooldown & expiry warning
+  private boostCooldownTime = 0;
+  private boostCooldownDist = 0;
+  private boostExpiring = false;
+  private boostWarningBeepStage = 0;
+
+  // Aggregated HUD delta popups & major-event toast banner (eliminates floating-text spam)
+  private scoreDeltaAccum = 0;
+  private scoreDeltaTimer = 0;
+  private coinDeltaAccum = 0;
+  private coinDeltaTimer = 0;
+  private eventBanner: string | null = null;
+  private eventBannerTimer = 0;
+  private nearMissThrottleTimer = 0;
+
+  private reviveUsed = false;
+  private reviveTimer = 0;
+  private lastHitFxX = 0;
+  private lastHitFxY = 0;
+  private recordGateDistance = 0;
+  private recordGateLabel = '';
+  private recordGateCleared = false;
+  private nextGoldenRushDist = MILESTONE_STEP;
+  private goldenRushTimer = 0;
+  private tutorialStep: number | null = null;
+  private tutorialPrompt: string | null = null;
+  private hitStopTimer = 0;
+  private rivalName: string | null = null;
+  private rivalDistance = 0;
   private counts: Record<CollectibleKind, number> = createInitialCounts();
 
   private player: PlayerState = createInitialPlayer();
@@ -203,6 +260,12 @@ export class GameEngine {
     coinsBalance: number;
     equipped: EquippedGear;
     upgrades?: UpgradeLevels;
+    ownedTracks?: MusicTrackId[];
+    musicShuffle?: boolean;
+    recordGateDistance?: number;
+    recordGateLabel?: string;
+    rivalName?: string | null;
+    rivalDistance?: number;
   }): void {
     this.highScore = Math.max(0, data.highScore);
     this.bestDistance = Math.max(0, data.bestDistance);
@@ -211,7 +274,25 @@ export class GameEngine {
     if (data.upgrades) {
       this.upgrades = { ...data.upgrades };
     }
-    const track = (this.equippedGear.music as MusicTrackId | undefined) ?? 'track_hummus_groove';
+    if (data.ownedTracks) {
+      this.sound.setOwnedTracks(data.ownedTracks);
+    }
+    if (typeof data.musicShuffle === 'boolean') {
+      this.sound.setMusicShuffle(data.musicShuffle);
+    }
+    if (typeof data.recordGateDistance === 'number') {
+      this.recordGateDistance = Math.max(0, data.recordGateDistance);
+    }
+    if (typeof data.recordGateLabel === 'string') {
+      this.recordGateLabel = data.recordGateLabel;
+    }
+    if (data.rivalName !== undefined) {
+      this.rivalName = data.rivalName;
+    }
+    if (typeof data.rivalDistance === 'number') {
+      this.rivalDistance = Math.max(0, data.rivalDistance);
+    }
+    const track = (this.equippedGear.music as MusicTrackId | undefined) ?? DEFAULT_TRACK_ID;
     this.sound.setActiveTrack(track);
     this.exposeDebugHandle();
     this.emitHud(true);
@@ -252,16 +333,114 @@ export class GameEngine {
     delete window.__LIROY_GAME__;
   }
 
-  public startGame(): void {
+  private needsFirstRunTutorial(): boolean {
+    try {
+      return localStorage.getItem('liroy_tutorial_done_v1') !== '1';
+    } catch {
+      return false;
+    }
+  }
+
+  private markTutorialDone(): void {
+    this.tutorialStep = null;
+    this.tutorialPrompt = null;
+    try {
+      localStorage.setItem('liroy_tutorial_done_v1', '1');
+    } catch {
+      // ignore
+    }
+  }
+
+  private isMajorBoostActive(): boolean {
+    return (
+      this.player.turboTimer > 0 ||
+      this.feverTimer > 0 ||
+      this.player.hoverBoardTimer > 0 ||
+      this.goldenRushTimer > 0
+    );
+  }
+
+  private isAnyTimedBuffActive(): boolean {
+    return (
+      this.isMajorBoostActive() ||
+      this.player.magnetTimer > 0 ||
+      this.player.giantBananaTimer > 0
+    );
+  }
+
+  private isAnyProtectionActive(): boolean {
+    return this.isMajorBoostActive() || this.player.invulnTimer > 0;
+  }
+
+  private isGlobalBoostCooldownActive(): boolean {
+    return this.boostCooldownTime > 0 || this.boostCooldownDist > 0;
+  }
+
+  private triggerGlobalBoostCooldown(): void {
+    this.boostCooldownTime = Math.max(this.boostCooldownTime, GLOBAL_BOOST_COOLDOWN_TIME);
+    this.boostCooldownDist = Math.max(this.boostCooldownDist, GLOBAL_BOOST_COOLDOWN_DIST);
+  }
+
+  private clearPointBlankHazards(): void {
+    const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
+    for (const o of this.obstacles) {
+      if (o.kind !== 'ramp' && !o.smashed && o.z >= -1.2 && o.z <= 11.5) {
+        o.smashed = true;
+        o.smashTime = 0;
+        o.smashVx = (o.lane <= this.player.laneX ? -1 : 1) * 180;
+        o.smashVy = -220;
+        o.smashRot = 5;
+        const pos = project(proj, o.lane, Math.max(0, o.z), 0.35);
+        this.spawnBurst(pos.x, pos.y, 6, ['#fde68a', '#d98a3f'], 'rect');
+      }
+    }
+  }
+
+  private addScoreDelta(pts: number): void {
+    if (pts <= 0) return;
+    this.bonusScore += pts;
+    this.scoreDeltaAccum += pts;
+    this.scoreDeltaTimer = DELTA_POPUP_DURATION;
+  }
+
+  private addCoinDelta(coins: number): void {
+    if (coins <= 0) return;
+    this.coinsEarned += coins;
+    this.coinDeltaAccum += coins;
+    this.coinDeltaTimer = DELTA_POPUP_DURATION;
+  }
+
+  private showEventBanner(text: string): void {
+    this.eventBanner = text;
+    this.eventBannerTimer = EVENT_BANNER_DURATION;
+  }
+
+  private readLocalQaDistance(): number {
+    if (typeof window === 'undefined') return 0;
+    const host = window.location.hostname;
+    if (host !== '127.0.0.1' && host !== 'localhost') return 0;
+    try {
+      const raw = new URLSearchParams(window.location.search).get('qaDist');
+      const parsed = raw ? Number(raw) : 0;
+      return Number.isFinite(parsed) && parsed > 0 ? Math.min(20000, Math.floor(parsed)) : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  public startGame(startWithFreeShield = false, forceTutorial = false): void {
     this.sound.unlock();
     this.spawner.reset();
     this.player = createInitialPlayer();
+    if (startWithFreeShield) {
+      this.player.hasShield = true;
+    }
     this.obstacles = [];
     this.collectibles = [];
     this.particles = [];
     this.floatingTexts = [];
     this.distance = 0;
-    this.nextMilestone = 100;
+    this.nextMilestone = MILESTONE_STEP;
     this.runTime = 0;
     this.bonusScore = 0;
     this.coinsEarned = 0;
@@ -273,6 +452,23 @@ export class GameEngine {
     this.obstaclesJumped = 0;
     this.feverProgress = 0;
     this.feverTimer = 0;
+    this.boostCooldownTime = 0;
+    this.boostCooldownDist = 0;
+    this.boostExpiring = false;
+    this.boostWarningBeepStage = 0;
+    this.scoreDeltaAccum = 0;
+    this.scoreDeltaTimer = 0;
+    this.coinDeltaAccum = 0;
+    this.coinDeltaTimer = 0;
+    this.eventBanner = null;
+    this.eventBannerTimer = 0;
+    this.nearMissThrottleTimer = 0;
+    this.reviveUsed = false;
+    this.reviveTimer = 0;
+    this.recordGateCleared = false;
+    this.nextGoldenRushDist = MILESTONE_STEP;
+    this.goldenRushTimer = 0;
+    this.hitStopTimer = 0;
     this.counts = createInitialCounts();
     this.turboZoom = 0;
     this.shakeMagnitude = 0;
@@ -280,7 +476,31 @@ export class GameEngine {
     this.shakeY = 0;
     this.bufferedAction = null;
     this.bufferedActionTimer = 0;
-    this.spawner.seedOpening(this.collectibles);
+
+    const qaDist = forceTutorial ? 0 : this.readLocalQaDistance();
+
+    if (forceTutorial || (qaDist === 0 && this.needsFirstRunTutorial())) {
+      this.tutorialStep = 0;
+      this.tutorialPrompt = null;
+      this.obstacles.push(
+        { id: 9001, kind: 'low', variant: 0, lane: 0, z: 26, smashed: false, smashTime: 0, smashVx: 0, smashVy: 0, smashRot: 0, passed: false },
+        { id: 9002, kind: 'high', variant: 0, lane: 0, z: 48, smashed: false, smashTime: 0, smashVx: 0, smashVy: 0, smashRot: 0, passed: false },
+        { id: 9003, kind: 'full', variant: 0, lane: 0, z: 70, smashed: false, smashTime: 0, smashVx: 0, smashVy: 0, smashRot: 0, passed: false }
+      );
+    } else {
+      this.tutorialStep = null;
+      this.tutorialPrompt = null;
+      if (qaDist > 0) {
+        this.distance = qaDist;
+        this.runTime = Math.min(180, qaDist / 26);
+        this.nextMilestone = (Math.floor(qaDist / MILESTONE_STEP) + 1) * MILESTONE_STEP;
+        this.nextGoldenRushDist = (Math.floor(qaDist / MILESTONE_STEP) + 1) * MILESTONE_STEP;
+        this.spawner.syncDistance(qaDist);
+      } else {
+        this.spawner.seedOpening(this.collectibles);
+      }
+    }
+
     this.phase = 'playing';
     this.sound.setTempoScale(1.0);
     this.sound.startMusic();
@@ -298,6 +518,21 @@ export class GameEngine {
     this.player = createInitialPlayer();
     this.feverProgress = 0;
     this.feverTimer = 0;
+    this.boostCooldownTime = 0;
+    this.boostCooldownDist = 0;
+    this.boostExpiring = false;
+    this.boostWarningBeepStage = 0;
+    this.scoreDeltaAccum = 0;
+    this.scoreDeltaTimer = 0;
+    this.coinDeltaAccum = 0;
+    this.coinDeltaTimer = 0;
+    this.eventBanner = null;
+    this.eventBannerTimer = 0;
+    this.reviveTimer = 0;
+    this.goldenRushTimer = 0;
+    this.tutorialStep = null;
+    this.tutorialPrompt = null;
+    this.hitStopTimer = 0;
     this.turboZoom = 0;
     this.shakeMagnitude = 0;
     this.shakeX = 0;
@@ -344,6 +579,19 @@ export class GameEngine {
     if (this.phase !== 'playing') return;
     this.sound.unlock();
 
+    // Only advance tutorial lesson when its prompt window is actively displayed
+    if (this.tutorialStep !== null && this.tutorialPrompt !== null) {
+      if (this.tutorialStep === 0 && action === 'jump') {
+        this.tutorialStep = 1;
+        this.tutorialPrompt = null;
+      } else if (this.tutorialStep === 1 && action === 'slide') {
+        this.tutorialStep = 2;
+        this.tutorialPrompt = null;
+      } else if (this.tutorialStep === 2 && (action === 'left' || action === 'right')) {
+        this.markTutorialDone();
+      }
+    }
+
     const executed = this.tryExecuteAction(action);
     if (!executed) {
       this.bufferedAction = action;
@@ -385,8 +633,8 @@ export class GameEngine {
         p.squashY = 1.24;
         p.rodWhip = 0.7;
         this.sound.playJump();
-        this.triggerHaptic(12);
-        this.spawnDustBurst(0.65);
+        this.triggerHaptic(10);
+        this.spawnDustBurst(0.5);
         return true;
       }
       return false;
@@ -394,7 +642,6 @@ export class GameEngine {
 
     if (action === 'slide') {
       if (p.isJumping) {
-        // Immediate Fast-Fall slam into slide!
         p.vy = Math.min(p.vy, FAST_FALL_VY);
         p.queuedSlideOnLand = true;
         this.sound.playSlide();
@@ -403,10 +650,10 @@ export class GameEngine {
       p.isSliding = true;
       p.slideTimer = SLIDE_DURATION;
       p.slideGraceTimer = SLIDE_GRACE;
-      p.squashX = 1.24;
-      p.squashY = 0.68;
+      p.squashX = 1.22;
+      p.squashY = 0.7;
       this.sound.playSlide();
-      this.spawnDustBurst(0.8);
+      this.spawnDustBurst(0.55);
       return true;
     }
 
@@ -423,8 +670,8 @@ export class GameEngine {
 
   private getEffectiveSpeed(): number {
     const base = computeBaseSpeed(this.distance, this.runTime);
-    if (this.player.turboTimer > 0) return base * 1.78;
-    if (this.feverTimer > 0) return base * 1.52;
+    if (this.player.turboTimer > 0) return Math.min(MAX_BOOST_SPEED, base * 1.26);
+    if (this.feverTimer > 0) return Math.min(38.0, base * 1.18);
     return base;
   }
 
@@ -435,7 +682,6 @@ export class GameEngine {
 
     this.updateAmbientScenery(dt, scrollSpeed);
 
-    // Smooth reactive camera zoom during Bean Jet Turbo
     const targetZoom = isPlaying && this.player.turboTimer > 0 ? 1 : 0;
     this.turboZoom += (targetZoom - this.turboZoom) * Math.min(1, dt * 6.5);
 
@@ -458,7 +704,7 @@ export class GameEngine {
       updateLeroyAnimation(this.player, dt, 8, true);
       if (this.equippedGear.trail) {
         this.trailParticleAccum += dt;
-        if (this.trailParticleAccum >= 0.08) {
+        if (this.trailParticleAccum >= 0.11) {
           this.trailParticleAccum = 0;
           this.spawnCosmeticTrailParticle(this.equippedGear.trail);
         }
@@ -470,6 +716,15 @@ export class GameEngine {
       return;
     }
 
+    if (this.phase === 'revive') {
+      this.reviveTimer = Math.max(0, this.reviveTimer - dt);
+      this.emitHud(false);
+      if (this.reviveTimer <= 0) {
+        this.declineRevive();
+      }
+      return;
+    }
+
     if (this.phase === 'gameover') {
       if (this.player.crashProgress < 1) {
         this.player.crashProgress = Math.min(1, this.player.crashProgress + dt * 2.8);
@@ -478,35 +733,196 @@ export class GameEngine {
     }
 
     // === PLAYING UPDATE ===
-    this.runTime += dt;
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      return;
+    }
+
+    // HUD ephemeral popup/banner timers
+    if (this.scoreDeltaTimer > 0) {
+      this.scoreDeltaTimer = Math.max(0, this.scoreDeltaTimer - dt);
+      if (this.scoreDeltaTimer === 0) this.scoreDeltaAccum = 0;
+    }
+    if (this.coinDeltaTimer > 0) {
+      this.coinDeltaTimer = Math.max(0, this.coinDeltaTimer - dt);
+      if (this.coinDeltaTimer === 0) this.coinDeltaAccum = 0;
+    }
+    if (this.eventBannerTimer > 0) {
+      this.eventBannerTimer = Math.max(0, this.eventBannerTimer - dt);
+      if (this.eventBannerTimer === 0) this.eventBanner = null;
+    }
+    if (this.nearMissThrottleTimer > 0) {
+      this.nearMissThrottleTimer = Math.max(0, this.nearMissThrottleTimer - dt);
+    }
+
+    // Interactive first-run micro-tutorial (tracks player lane until close, then slows cleanly)
+    let simDt = dt;
+    if (this.tutorialStep !== null) {
+      const targetId = 9001 + this.tutorialStep;
+      const tutObs = this.obstacles.find((o) => o.id === targetId);
+      if (!tutObs || tutObs.z < -1.5) {
+        if (this.tutorialStep >= 2) {
+          this.markTutorialDone();
+        } else {
+          this.tutorialStep += 1;
+          this.tutorialPrompt = null;
+        }
+      } else {
+        if (tutObs.z > 14) {
+          tutObs.lane = this.player.targetLane;
+        }
+        const promptRange = this.tutorialStep === 0 ? 8.5 : this.tutorialStep === 1 ? 9.5 : 12.5;
+        if (tutObs.z <= promptRange && tutObs.z >= 1.5) {
+          simDt = dt * 0.14;
+          this.tutorialPrompt =
+            this.tutorialStep === 0
+              ? '⬆️ החלק למעלה לקפוץ'
+              : this.tutorialStep === 1
+                ? '⬇️ החלק למטה להתכופף'
+                : '⬅️➡️ החלק לצד לעבור נתיב';
+        } else {
+          this.tutorialPrompt = null;
+        }
+      }
+    }
+
+    this.runTime += simDt;
     const baseSpeed = computeBaseSpeed(this.distance, this.runTime);
-    const turboActive = this.player.turboTimer > 0;
-    const feverActive = this.feverTimer > 0;
-    const speed = turboActive ? baseSpeed * 1.78 : feverActive ? baseSpeed * 1.52 : baseSpeed;
-    const deltaDist = speed * dt;
+    const speed = this.getEffectiveSpeed();
+    const deltaDist = speed * simDt;
     this.distance += deltaDist;
 
-    // Dynamic music tempo subtly rises with speed & surges in Turbo/Fever
-    const speedRatio = Math.max(0, Math.min(1, (baseSpeed - 17.5) / (52 - 17.5)));
-    this.sound.setTempoScale(1 + speedRatio * 0.16 + (turboActive ? 0.08 : feverActive ? 0.06 : 0));
+    // Decrement global anti-chaining cooldown ONLY during regular unprotected play
+    if (!this.isAnyProtectionActive()) {
+      if (this.boostCooldownTime > 0) {
+        this.boostCooldownTime = Math.max(0, this.boostCooldownTime - simDt);
+      }
+      if (this.boostCooldownDist > 0) {
+        this.boostCooldownDist = Math.max(0, this.boostCooldownDist - deltaDist);
+      }
+    }
 
-    // 100m Coin Milestones!
+    // Track previous active boost timers so exact exit frame clears ONLY point-blank hazards & starts cooldown
+    const prevTurbo = this.player.turboTimer;
+    const prevFever = this.feverTimer;
+    const prevHover = this.player.hoverBoardTimer;
+    const prevRush = this.goldenRushTimer;
+
+    if (this.player.turboTimer > 0) {
+      this.player.turboTimer = Math.max(0, this.player.turboTimer - simDt);
+      this.jetParticleAccum += simDt;
+      if (this.jetParticleAccum >= 0.055) {
+        this.jetParticleAccum = 0;
+        this.spawnTurboJetParticle();
+      }
+    }
+    if (this.feverTimer > 0) {
+      this.feverTimer = Math.max(0, this.feverTimer - simDt);
+      if (this.feverTimer <= 0) {
+        this.feverProgress = 0;
+      }
+    }
+    if (this.player.hoverBoardTimer > 0) {
+      this.player.hoverBoardTimer = Math.max(0, this.player.hoverBoardTimer - simDt);
+      if (Math.random() < simDt * 8) {
+        const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
+        const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.05);
+        this.spawnBurst(pPos.x, pPos.y, 1, ['#fef3c7', '#22c55e'], 'circle');
+      }
+    }
+    if (this.goldenRushTimer > 0) {
+      this.goldenRushTimer = Math.max(0, this.goldenRushTimer - simDt);
+    }
+    if (this.player.giantBananaTimer > 0) {
+      this.player.giantBananaTimer = Math.max(0, this.player.giantBananaTimer - simDt);
+    }
+    if (this.player.magnetTimer > 0) {
+      this.player.magnetTimer = Math.max(0, this.player.magnetTimer - simDt);
+    }
+    if (this.player.invulnTimer > 0) {
+      this.player.invulnTimer = Math.max(0, this.player.invulnTimer - simDt);
+    }
+    if (this.player.rimFlashTimer > 0) {
+      this.player.rimFlashTimer = Math.max(0, this.player.rimFlashTimer - simDt);
+    }
+
+    const exitedMajor =
+      (prevTurbo > 0 && this.player.turboTimer <= 0) ||
+      (prevFever > 0 && this.feverTimer <= 0) ||
+      (prevHover > 0 && this.player.hoverBoardTimer <= 0);
+    if (exitedMajor) {
+      this.clearPointBlankHazards();
+      this.triggerGlobalBoostCooldown();
+    } else if (prevRush > 0 && this.goldenRushTimer <= 0) {
+      this.triggerGlobalBoostCooldown();
+    }
+
+    // Final 0.8s boost-ending visual + audio warning
+    const endingCandidates: number[] = [];
+    if (this.player.turboTimer > 0) endingCandidates.push(this.player.turboTimer);
+    if (this.feverTimer > 0) endingCandidates.push(this.feverTimer);
+    if (this.player.hoverBoardTimer > 0) endingCandidates.push(this.player.hoverBoardTimer);
+    const minEndingTimer = endingCandidates.length > 0 ? Math.min(...endingCandidates) : 0;
+    this.boostExpiring = minEndingTimer > 0 && minEndingTimer <= BOOST_WARNING_WINDOW;
+
+    if (this.boostExpiring) {
+      if (this.boostWarningBeepStage === 0 && minEndingTimer <= 0.8) {
+        this.boostWarningBeepStage = 1;
+        this.sound.playBoostWarningBeep(false);
+      } else if (this.boostWarningBeepStage === 1 && minEndingTimer <= 0.5) {
+        this.boostWarningBeepStage = 2;
+        this.sound.playBoostWarningBeep(false);
+      } else if (this.boostWarningBeepStage === 2 && minEndingTimer <= 0.25) {
+        this.boostWarningBeepStage = 3;
+        this.sound.playBoostWarningBeep(true);
+      }
+    } else {
+      this.boostWarningBeepStage = 0;
+    }
+
+    // Dynamic music tempo scales gently with speed + +7% boost in Fever Mode
+    const speedRatio = Math.max(
+      0,
+      Math.min(1, (baseSpeed - BASE_START_SPEED) / (MAX_RUN_SPEED - BASE_START_SPEED))
+    );
+    const turboActive = this.player.turboTimer > 0;
+    const feverActive = this.feverTimer > 0;
+    this.sound.setTempoScale(1 + speedRatio * 0.1 + (feverActive ? 0.07 : turboActive ? 0.08 : 0));
+
+    // 500m Golden Fish Rush — only triggers when no boost is active and global cooldown is clear
+    if (
+      this.distance >= this.nextGoldenRushDist &&
+      !this.isAnyTimedBuffActive() &&
+      !this.isAnyProtectionActive() &&
+      !this.isGlobalBoostCooldownActive()
+    ) {
+      this.nextGoldenRushDist += MILESTONE_STEP;
+      this.goldenRushTimer = GOLDEN_RUSH_DURATION;
+      this.sound.playFever();
+      this.showEventBanner('🐟 גשם של דגים מוזהבים!');
+    }
+
+    // Record Gate Celebration!
+    if (
+      this.recordGateDistance >= 40 &&
+      !this.recordGateCleared &&
+      this.distance >= this.recordGateDistance
+    ) {
+      this.recordGateCleared = true;
+      this.sound.playNewHighScore();
+      this.showEventBanner('🎉 שברת שיא חדש!');
+      const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
+      const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.9);
+      this.spawnBurst(pPos.x, pPos.y, 12, ['#facc15', '#22d3ee', '#22c55e'], 'star');
+    }
+
+    // Major 500m Coin Milestones (no noisy 100m/200m spam!)
     if (this.distance >= this.nextMilestone) {
       const m = this.nextMilestone;
-      this.nextMilestone += 100;
-      this.coinsEarned += 5;
+      this.nextMilestone += MILESTONE_STEP;
+      this.addCoinDelta(25);
       this.sound.playCoin();
-      const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
-      const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.85);
-      this.addFloatingText(
-        `בונוס \u200E${m}מ׳! \u200E+5 🪙`,
-        pPos.x,
-        pPos.y - 26,
-        '#fef08a',
-        '#78350f',
-        1.14
-      );
-      this.spawnCelebrationEffect(pPos.x, pPos.y);
+      this.showEventBanner(`🏁 ${m} מ׳! +25 🪙`);
     }
 
     if (this.bufferedAction) {
@@ -516,39 +932,22 @@ export class GameEngine {
       }
     }
 
-    if (this.comboTimer > 0) {
-      this.comboTimer -= dt;
-      if (this.comboTimer <= 0) {
-        this.comboCount = 0;
-      }
-    } else if (this.feverTimer <= 0 && this.feverProgress > 0) {
-      this.feverProgress = Math.max(0, this.feverProgress - dt * 0.04);
-    }
-
-    if (this.feverTimer > 0) {
-      this.feverTimer = Math.max(0, this.feverTimer - dt);
-      if (this.feverTimer <= 0) {
-        this.feverProgress = 0;
+    // Pause combo decay & Fever drain while any protection/boost is active
+    if (!this.isAnyProtectionActive()) {
+      if (this.comboTimer > 0) {
+        this.comboTimer -= dt;
+        if (this.comboTimer <= 0) {
+          this.comboCount = 0;
+        }
+      } else if (this.feverProgress > 0) {
+        this.feverProgress = Math.max(0, this.feverProgress - dt * 0.04);
       }
     }
 
-    if (this.player.invulnTimer > 0) {
-      this.player.invulnTimer = Math.max(0, this.player.invulnTimer - dt);
-    }
-
-    if (this.player.turboTimer > 0) {
-      this.player.turboTimer = Math.max(0, this.player.turboTimer - dt);
-      this.jetParticleAccum += dt;
-      if (this.jetParticleAccum >= 0.025) {
-        this.jetParticleAccum = 0;
-        this.spawnTurboJetParticle();
-      }
-    }
-
-    // Cosmetic Trail Emitter
+    // Cosmetic Trail Emitter (lightweight)
     if (this.equippedGear.trail) {
       this.trailParticleAccum += dt;
-      if (this.trailParticleAccum >= 0.045) {
+      if (this.trailParticleAccum >= 0.09) {
         this.trailParticleAccum = 0;
         this.spawnCosmeticTrailParticle(this.equippedGear.trail);
       }
@@ -581,8 +980,8 @@ export class GameEngine {
         this.player.vy = 0;
         this.player.isJumping = false;
         this.player.coyoteTimer = COYOTE_TIME;
-        this.player.landSquash = slammed ? 1.15 : 0.85;
-        this.spawnDustBurst(slammed ? 1.1 : 0.8);
+        this.player.landSquash = slammed ? 1.1 : 0.78;
+        this.spawnDustBurst(slammed ? 0.75 : 0.5);
         if (slammed) {
           this.player.queuedSlideOnLand = false;
           this.player.isSliding = true;
@@ -598,8 +997,8 @@ export class GameEngine {
     if (this.player.isSliding) {
       this.player.slideTimer -= dt;
       this.player.slideGraceTimer = SLIDE_GRACE;
-      if (Math.random() < dt * 14) {
-        this.spawnDustBurst(0.26);
+      if (Math.random() < dt * 7) {
+        this.spawnDustBurst(0.25);
       }
       if (this.player.slideTimer <= 0) {
         this.player.isSliding = false;
@@ -611,21 +1010,29 @@ export class GameEngine {
     // Update articulated rig animation state
     updateLeroyAnimation(this.player, dt, speed, false);
 
-    // Progressive fair spawner
-    this.spawner.update(
-      this.distance,
-      this.runTime,
-      deltaDist,
-      baseSpeed,
-      this.player.hasShield,
-      this.player.turboTimer > 0,
-      this.obstacles,
-      this.collectibles
-    );
+    // Progressive fair spawner (respects global anti-chaining cooldown!)
+    if (this.tutorialStep === null) {
+      const canSpawnBoost =
+        !this.isAnyTimedBuffActive() &&
+        !this.isAnyProtectionActive() &&
+        !this.isGlobalBoostCooldownActive();
+      this.spawner.update(
+        this.distance,
+        this.runTime,
+        deltaDist,
+        baseSpeed,
+        this.player.hasShield,
+        this.player.turboTimer > 0,
+        this.obstacles,
+        this.collectibles,
+        this.goldenRushTimer > 0,
+        canSpawnBoost
+      );
+    }
 
     const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
 
-    // Collectibles & Coins (with Turbo Magnet + permanent Shop Magnet Upgrade!)
+    // Collectibles & Coins (strict aerial fish vertical clearance — NEVER collected while running at y=0!)
     const magnetLvl = this.upgrades.upg_magnet ?? 0;
     const passiveMagnetZ = magnetLvl > 0 ? 9 + magnetLvl * 3.8 : 0;
 
@@ -633,29 +1040,49 @@ export class GameEngine {
       if (c.collected) continue;
       c.z -= deltaDist;
 
-      const turboPull = this.player.turboTimer > 0 && c.kind !== 'beans' && c.z < 38 && c.z > -2;
+      const turboPull = this.player.turboTimer > 0 && c.kind !== 'beans' && c.z < 36 && c.z > -2;
+      const superMagnetPull =
+        this.player.magnetTimer > 0 &&
+        (c.kind === 'coin' || c.kind === 'fish' || c.kind === 'banana') &&
+        c.z < 32 &&
+        c.z > -2;
       const upgradePull =
         magnetLvl > 0 &&
         (c.kind === 'coin' || c.kind === 'banana') &&
+        c.yWorld < 1.25 &&
         c.z < passiveMagnetZ &&
         c.z > -1.5 &&
         Math.abs(c.laneX - this.player.laneX) <= 1.25;
 
-      if (turboPull || upgradePull) {
+      if (turboPull || superMagnetPull || upgradePull) {
         c.magnetized = true;
-        c.laneX += (this.player.laneX - c.laneX) * Math.min(1, dt * (turboPull ? 15 : 10 + magnetLvl * 1.5));
-        c.yWorld += (this.player.y + 0.28 - c.yWorld) * Math.min(1, dt * 12);
-        if (turboPull) {
-          c.z -= deltaDist * 0.58;
+        c.laneX += (this.player.laneX - c.laneX) * Math.min(1, simDt * (turboPull || superMagnetPull ? 15 : 10 + magnetLvl * 1.5));
+        c.yWorld += (this.player.y + 0.28 - c.yWorld) * Math.min(1, simDt * 12);
+        if (turboPull || superMagnetPull) {
+          c.z -= deltaDist * 0.55;
         }
       } else if (c.magnetized) {
-        c.laneX += (this.player.laneX - c.laneX) * Math.min(1, dt * 15);
+        c.laneX += (this.player.laneX - c.laneX) * Math.min(1, simDt * 15);
       }
 
       if (c.z <= 2.3 && c.z >= -1.55) {
-        const laneHit = Math.abs(c.laneX - this.player.laneX) < (c.magnetized ? 0.96 : 0.62);
-        const verticalHit =
-          c.magnetized || c.yWorld < 0.44 || this.player.y >= c.yWorld - 0.62;
+        const laneHit = Math.abs(c.laneX - this.player.laneX) < (c.magnetized ? 0.96 : 0.6);
+        let verticalHit = false;
+        if (c.magnetized) {
+          verticalHit = true;
+        } else if (c.yWorld < 0.45) {
+          verticalHit = this.player.y <= 0.85;
+        } else if (c.yWorld >= 1.25) {
+          // High aerial fish / sky ribbons: MUST jump! Running at y=0 never collects.
+          verticalHit =
+            this.player.y >= 0.48 &&
+            this.player.y >= c.yWorld - 1.05 &&
+            this.player.y <= c.yWorld + 0.45;
+        } else {
+          // Mid-air parabolic arc items (0.45..1.25)
+          verticalHit = this.player.y >= c.yWorld - 0.58 && this.player.y <= c.yWorld + 0.55;
+        }
+
         if (laneHit && verticalHit) {
           this.collectItem(c, proj);
         }
@@ -663,24 +1090,68 @@ export class GameEngine {
     }
     this.collectibles = this.collectibles.filter((c) => !c.collected && c.z > -7);
 
-    // Player-friendly forgiving obstacle collision windows
+    // Tighter fair obstacle hitboxes + Boost Ramps + throttled Near-Miss bonus
     for (const o of this.obstacles) {
       const prevZ = o.z;
       o.z -= deltaDist;
       if (o.smashed) {
-        o.smashTime += dt;
+        o.smashTime += simDt;
         continue;
       }
-      if (prevZ >= -0.9 && o.z < -0.9 && o.kind === 'low' && this.player.y > 0.22) {
-        this.obstaclesJumped++;
+
+      if (o.kind === 'ramp') {
+        if (!o.passed && o.z <= 1.2 && o.z >= -0.8 && Math.abs(o.lane - this.player.laneX) < 0.52 && this.player.y < 0.42) {
+          o.passed = true;
+          this.player.isSliding = false;
+          this.player.isJumping = true;
+          this.player.vy = 13.6;
+          this.player.squashX = 0.78;
+          this.player.squashY = 1.26;
+          this.sound.playJump();
+          this.triggerHaptic(14);
+          const pPos = project(proj, this.player.laneX, 0, 0.8);
+          this.addFloatingText('🚀 מקפצה!', pPos.x, pPos.y - 20, '#67e8f9', '#0c4a6e', 1.0);
+          this.spawnDustBurst(0.6);
+        }
+        continue;
       }
-      if (o.z <= 1.05 && o.z >= -0.85 && Math.abs(o.lane - this.player.laneX) < 0.41) {
+
+      if (prevZ >= -0.9 && o.z < -0.9) {
+        if (o.kind === 'low' && this.player.y > 0.25) {
+          this.obstaclesJumped++;
+        }
+        const laneDist = Math.abs(o.lane - this.player.laneX);
+        const nearMiss =
+          !o.passed &&
+          ((laneDist > 0.47 && laneDist < 1.12) ||
+            (o.kind === 'low' && this.player.y > 0.44 && this.player.y < 0.82) ||
+            (o.kind === 'high' && this.player.isSliding));
+        if (nearMiss && this.tutorialStep === null) {
+          o.passed = true;
+          this.addScoreDelta(25);
+          if (!this.isAnyProtectionActive() && !this.isGlobalBoostCooldownActive()) {
+            this.feverProgress = Math.min(0.95, this.feverProgress + 0.035);
+          }
+          this.player.rimFlashTimer = 0.24;
+          if (this.nearMissThrottleTimer <= 0) {
+            this.nearMissThrottleTimer = 0.9;
+            this.sound.playCoin();
+            const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.85);
+            this.addFloatingText('⚡ קרוב!', pPos.x, pPos.y - 16, '#67e8f9', '#082f49', 0.95);
+          }
+        }
+      }
+
+      if (o.z <= 1.15 && o.z >= -0.95 && Math.abs(o.lane - this.player.laneX) < 0.47) {
         if (this.player.invulnTimer > 0) {
           continue;
         }
-        const clearedLow = o.kind === 'low' && this.player.y >= 0.34;
-        const clearedHigh = o.kind === 'high' && (this.player.isSliding || this.player.slideGraceTimer > 0);
-        if (!clearedLow && !clearedHigh) {
+        const clearedLow =
+          o.kind === 'low' && (this.player.y >= 0.44 || this.player.hoverBoardTimer > 0);
+        const clearedHigh =
+          o.kind === 'high' && (this.player.isSliding || this.player.slideGraceTimer > 0) && this.player.y < 0.25;
+        const clearedFull = o.kind === 'full' && this.player.y >= 2.1;
+        if (!clearedLow && !clearedHigh && !clearedFull) {
           this.handleObstacleImpact(o, proj);
           if (this.phase !== 'playing') {
             break;
@@ -722,36 +1193,94 @@ export class GameEngine {
 
   private collectItem(c: CollectibleEntity, proj: ReturnType<typeof computeProjection>): void {
     c.collected = true;
-    this.comboCount++;
-    this.comboTimer = COMBO_WINDOW;
-    if (this.comboCount > this.maxCombo) {
-      this.maxCombo = this.comboCount;
+    const protectedState = this.isAnyProtectionActive();
+    const cooldownActive = this.isGlobalBoostCooldownActive();
+    const anyBuffActive = this.isAnyTimedBuffActive();
+
+    // Pause combo & Fever charge during any protection/boost so boosts NEVER auto-chain!
+    if (!protectedState) {
+      this.comboCount++;
+      this.comboTimer = COMBO_WINDOW;
+      if (this.comboCount > this.maxCombo) {
+        this.maxCombo = this.comboCount;
+      }
     }
+
     const feverMult = this.feverTimer > 0 ? 3 : 1;
     const mult = computeMultiplier(this.comboCount) * feverMult;
-    const pos = project(proj, c.laneX, Math.max(0, c.z), c.yWorld + 0.35);
+    const pos = project(proj, c.laneX, Math.max(0, c.z), c.yWorld + 0.3);
 
-    if (this.feverTimer <= 0) {
+    if (!protectedState) {
       const feverGain =
-        c.kind === 'fish' || c.kind === 'beans' || c.kind === 'hummus'
-          ? 0.14
-          : c.kind === 'eggplant'
-            ? 0.1
-            : 0.06;
-      this.feverProgress = Math.min(1, this.feverProgress + feverGain);
-      if (this.feverProgress >= 1) {
+        c.kind === 'fish'
+          ? 0.055
+          : c.kind === 'beans' || c.kind === 'hummus'
+            ? 0.045
+            : c.kind === 'eggplant'
+              ? 0.04
+              : 0.022;
+      const maxCharge = cooldownActive ? 0.95 : 1.0;
+      this.feverProgress = Math.min(maxCharge, this.feverProgress + feverGain);
+      if (this.feverProgress >= 1 && !cooldownActive && !anyBuffActive) {
         this.activateFever(pos.x, pos.y);
       }
     }
 
     if (c.kind === 'coin') {
-      const gained = this.player.turboTimer > 0 ? 2 : 1;
-      this.coinsEarned += gained;
-      const pts = 15 * mult;
-      this.bonusScore += pts;
+      const coinMult = (this.player.turboTimer > 0 ? 2 : 1) * (this.player.giantBananaTimer > 0 ? 3 : 1);
+      this.addCoinDelta(coinMult);
+      this.addScoreDelta(15 * mult);
       this.sound.playCoin();
-      this.spawnBurst(pos.x, pos.y, 9, ['#fef08a', '#facc15', '#f59e0b'], 'star');
-      this.addFloatingText(gained > 1 ? `+${gained} 🪙` : `+1 🪙`, pos.x, pos.y - 12, '#fef08a', '#78350f', 0.85);
+      this.spawnBurst(pos.x, pos.y, 4, ['#fef08a', '#facc15'], 'star');
+      this.emitHud(true);
+      return;
+    }
+
+    if (c.kind === 'hover_hummus') {
+      if (anyBuffActive || protectedState || cooldownActive) {
+        this.addScoreDelta(60 * mult);
+        this.addCoinDelta(5);
+        this.sound.playHummus();
+        this.addFloatingText('חומוס זהב +5🪙', pos.x, pos.y - 16, '#fef08a', '#78350f', 0.98);
+      } else {
+        this.player.hoverBoardTimer = HOVER_DURATION;
+        this.addScoreDelta(35 * mult);
+        this.sound.playHummus();
+        this.spawnBurst(pos.x, pos.y, 7, ['#22c55e', '#fef3c7'], 'circle');
+        this.showEventBanner('🥣 צלחת חומוס מרחפת!');
+      }
+      this.emitHud(true);
+      return;
+    }
+
+    if (c.kind === 'giant_banana') {
+      if (anyBuffActive || protectedState || cooldownActive) {
+        this.addScoreDelta(80 * mult);
+        this.addCoinDelta(5);
+        this.sound.playCoin();
+      } else {
+        this.player.giantBananaTimer = GIANT_BANANA_DURATION;
+        this.addScoreDelta(60 * mult);
+        this.sound.playFever();
+        this.spawnBurst(pos.x, pos.y, 9, ['#facc15', '#fef08a'], 'star');
+        this.showEventBanner('🍌 בננה בביס אחד! x3');
+      }
+      this.emitHud(true);
+      return;
+    }
+
+    if (c.kind === 'super_magnet') {
+      if (anyBuffActive || protectedState || cooldownActive) {
+        this.addScoreDelta(50 * mult);
+        this.addCoinDelta(4);
+        this.sound.playCoin();
+      } else {
+        this.player.magnetTimer = MAGNET_DURATION;
+        this.addScoreDelta(35 * mult);
+        this.sound.playCoin();
+        this.spawnBurst(pos.x, pos.y, 7, ['#22d3ee', '#e0f2fe'], 'star');
+        this.showEventBanner('🧲 מגנט דגים ומטבעות!');
+      }
       this.emitHud(true);
       return;
     }
@@ -760,84 +1289,88 @@ export class GameEngine {
 
     switch (c.kind) {
       case 'banana': {
-        const pts = 10 * mult;
-        this.bonusScore += pts;
+        this.addScoreDelta(10 * mult);
         this.sound.playBanana(this.comboCount);
-        this.spawnBurst(pos.x, pos.y, 7, ['#facc15', '#fef08a', '#f59e0b'], 'circle');
-        this.addFloatingText(
-          `+${pts}`,
-          pos.x,
-          pos.y - 11,
-          mult >= 2 ? '#fef08a' : '#ffffff',
-          mult >= 2 ? '#0f2942' : '#713f12',
-          mult >= 2 ? 0.9 : 0.78
-        );
+        this.spawnBurst(pos.x, pos.y, 3, ['#facc15', '#fef08a'], 'circle');
         break;
       }
       case 'eggplant': {
-        const pts = 25 * mult;
-        this.bonusScore += pts;
+        this.addScoreDelta(25 * mult);
         this.sound.playEggplant();
-        this.spawnBurst(pos.x, pos.y, 16, ['#a855f7', '#7e22ce', '#e9d5ff', '#22c55e'], 'circle');
-        this.addFloatingText(`חציל! \u200E+${pts}`, pos.x, pos.y - 18, '#e9d5ff', '#3b0764', 1.05);
+        this.spawnBurst(pos.x, pos.y, 6, ['#a855f7', '#e9d5ff'], 'circle');
         break;
       }
       case 'fish': {
-        const pts = 50 * mult;
-        this.bonusScore += pts;
-        this.coinsEarned += 2;
+        const pts = (c.isGolden ? 100 : 50) * mult;
+        this.addScoreDelta(pts);
+        this.addCoinDelta(c.isGolden ? 4 : 2);
         this.player.rodWhip = 1.0;
         this.sound.playFish();
-        this.spawnBurst(pos.x, pos.y, 20, ['#38bdf8', '#bae6fd', '#0284c7', '#facc15'], 'drop');
+        this.spawnBurst(
+          pos.x,
+          pos.y,
+          c.isGolden ? 9 : 7,
+          c.isGolden ? ['#facc15', '#fef08a', '#ffffff'] : ['#38bdf8', '#bae6fd', '#facc15'],
+          'drop'
+        );
         this.spawnCelebrationEffect(pos.x, pos.y);
-        this.addFloatingText(`תפסת דג! \u200E+${pts}`, pos.x, pos.y - 24, '#7dd3fc', '#0c4a6e', 1.18);
+        this.addFloatingText(
+          c.isGolden ? '🐟 דג זהב!' : '🐟 תפסת דג!',
+          pos.x,
+          pos.y - 18,
+          c.isGolden ? '#fef08a' : '#7dd3fc',
+          c.isGolden ? '#78350f' : '#0c4a6e',
+          1.0
+        );
         break;
       }
       case 'hummus': {
         const pts = 40 * mult;
-        this.bonusScore += pts;
+        this.addScoreDelta(pts);
         const alreadyHad = this.player.hasShield;
         this.player.hasShield = true;
         this.sound.playHummus();
-        this.spawnBurst(pos.x, pos.y, 18, ['#fde68a', '#f59e0b', '#fef3c7', '#d97706'], 'circle');
+        this.spawnBurst(pos.x, pos.y, 7, ['#fde68a', '#f59e0b'], 'circle');
         this.addFloatingText(
-          alreadyHad ? `חומוס כפול! \u200E+${pts}` : 'מגן ניגוב!',
+          alreadyHad ? '🥣 חומוס כפול!' : '🛡️ מגן ניגוב!',
           pos.x,
-          pos.y - 22,
+          pos.y - 18,
           '#fef08a',
           '#78350f',
-          1.22
+          1.02
         );
         break;
       }
       case 'beans': {
-        const pts = 30 * mult;
-        this.bonusScore += pts;
+        this.addScoreDelta(30 * mult);
         this.sound.playBeans(Boolean(c.isGolden));
         this.spawnBurst(
           pos.x,
           pos.y,
-          c.isGolden ? 24 : 14,
-          c.isGolden ? ['#fef08a', '#facc15', '#fb923c', '#ffffff'] : ['#fb923c', '#dc2626', '#fef08a'],
+          c.isGolden ? 8 : 5,
+          c.isGolden ? ['#fef08a', '#facc15'] : ['#fb923c', '#fef08a'],
           'bubble'
         );
-        if (this.player.turboTimer <= 0) {
+        if (anyBuffActive || protectedState || cooldownActive) {
+          this.addScoreDelta(45 * mult);
+          if (!protectedState && cooldownActive && this.player.turboCharge < 2) {
+            this.player.turboCharge++;
+          }
+          this.addFloatingText('🥫 בונוס שעועית!', pos.x, pos.y - 18, '#fed7aa', '#7c2d12', 0.96);
+        } else {
           this.player.turboCharge = c.isGolden ? 3 : Math.min(3, this.player.turboCharge + 1);
           if (this.player.turboCharge >= 3) {
             this.activateTurbo();
           } else {
             this.addFloatingText(
-              c.isGolden ? 'שעועית זהב!' : `שעועית! \u200E${this.player.turboCharge}/3`,
+              `🥫 ${this.player.turboCharge}/3`,
               pos.x,
-              pos.y - 20,
+              pos.y - 16,
               '#fed7aa',
               '#7c2d12',
-              1.06
+              0.98
             );
           }
-        } else {
-          this.player.turboTimer = Math.min(TURBO_DURATION, this.player.turboTimer + 1.0);
-          this.addFloatingText(`עוד טורבו! \u200E+${pts}`, pos.x, pos.y - 20, '#fef08a', '#0c4a6e', 1.1);
         }
         break;
       }
@@ -857,29 +1390,46 @@ export class GameEngine {
   }
 
   private activateFever(fxX: number, fxY: number): void {
-    this.feverDuration = 5.0 + (this.upgrades.upg_turbo ?? 0) * 0.5;
+    // Mutual exclusion: clear other buff timers so boosts never stack!
+    this.player.turboTimer = 0;
+    this.player.hoverBoardTimer = 0;
+    this.player.giantBananaTimer = 0;
+    this.player.magnetTimer = 0;
+    this.goldenRushTimer = 0;
+
+    this.feverDuration = FEVER_BASE_DURATION + (this.upgrades.upg_turbo ?? 0) * 0.2;
     this.feverTimer = this.feverDuration;
     this.feverProgress = 1;
-    this.shakeMagnitude = Math.max(this.shakeMagnitude, 10);
+    this.boostWarningBeepStage = 0;
+    this.shakeMagnitude = Math.max(this.shakeMagnitude, 7);
     this.sound.playFever();
-    this.triggerHaptic([18, 30, 24]);
-    this.addFloatingText('🔥 טירוף חומוס! x3', fxX, fxY - 34, '#fef08a', '#78350f', 1.38);
-    this.spawnBurst(fxX, fxY, 26, ['#facc15', '#22d3ee', '#fde047', '#ffffff'], 'star');
+    this.triggerHaptic([14, 22, 18]);
+    this.showEventBanner('🔥 טירוף חומוס! x3');
+    this.spawnBurst(fxX, fxY, 10, ['#facc15', '#22d3ee', '#ffffff'], 'star');
     this.spawnCelebrationEffect(fxX, fxY);
   }
 
   private activateTurbo(): void {
-    const turboDur = TURBO_DURATION + (this.upgrades.upg_turbo ?? 0) * 0.7;
+    // Mutual exclusion: clear other buff timers so boosts never stack!
+    this.feverTimer = 0;
+    this.feverProgress = 0;
+    this.player.hoverBoardTimer = 0;
+    this.player.giantBananaTimer = 0;
+    this.player.magnetTimer = 0;
+    this.goldenRushTimer = 0;
+
+    const turboDur = TURBO_BASE_DURATION + (this.upgrades.upg_turbo ?? 0) * 0.25;
     this.player.turboCharge = 0;
     this.player.turboTimer = turboDur;
     this.player.turboDuration = turboDur;
-    this.shakeMagnitude = Math.max(this.shakeMagnitude, 11);
+    this.boostWarningBeepStage = 0;
+    this.shakeMagnitude = Math.max(this.shakeMagnitude, 8);
     this.sound.playTurboStart();
-    this.triggerHaptic([20, 25, 30]);
+    this.triggerHaptic([16, 20, 22]);
+    this.showEventBanner('💨 טורבו שעועית!');
     const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
-    const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.8);
-    this.addFloatingText('טורבו שעועית!', pPos.x, pPos.y - 26, '#fef08a', '#0f2942', 1.38);
-    this.spawnBurst(pPos.x, pPos.y + 30, 26, ['#22d3ee', '#fef08a', '#86efac', '#ffffff'], 'bubble');
+    const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.65);
+    this.spawnBurst(pPos.x, pPos.y, 10, ['#22d3ee', '#fef08a', '#86efac'], 'bubble');
     this.spawnCelebrationEffect(pPos.x, pPos.y);
   }
 
@@ -889,17 +1439,15 @@ export class GameEngine {
     if (this.player.turboTimer > 0 || this.feverTimer > 0) {
       o.smashed = true;
       o.smashTime = 0;
-      o.smashVx = (Math.random() < 0.5 ? -1 : 1) * (240 + Math.random() * 140);
-      o.smashVy = -320 - Math.random() * 120;
-      o.smashRot = (Math.random() < 0.5 ? -1 : 1) * 7.5;
+      o.smashVx = (Math.random() < 0.5 ? -1 : 1) * (200 + Math.random() * 120);
+      o.smashVy = -260 - Math.random() * 90;
+      o.smashRot = (Math.random() < 0.5 ? -1 : 1) * 6.5;
       this.obstaclesSmashed++;
-      const pts = Math.round(20 * computeMultiplier(this.comboCount) * this.getUpgradeMultiplier());
-      this.bonusScore += pts;
-      this.shakeMagnitude = Math.max(this.shakeMagnitude, 8);
+      this.addScoreDelta(Math.round(20 * computeMultiplier(this.comboCount) * this.getUpgradeMultiplier()));
+      this.shakeMagnitude = Math.max(this.shakeMagnitude, 5);
       this.sound.playTurboSmash();
-      this.triggerHaptic(18);
-      this.spawnBurst(pos.x, pos.y, 18, ['#d98a3f', '#7c4a1d', '#fef08a', '#22d3ee'], 'rect');
-      this.addFloatingText(`בום! \u200E+${pts}`, pos.x, pos.y - 24, '#fef08a', '#0f2942', 1.18);
+      this.triggerHaptic(14);
+      this.spawnBurst(pos.x, pos.y, 7, ['#d98a3f', '#fef08a', '#22d3ee'], 'rect');
       return;
     }
 
@@ -907,36 +1455,72 @@ export class GameEngine {
       const shieldLvl = this.upgrades.upg_shield ?? 0;
       o.smashed = true;
       o.smashTime = 0;
-      o.smashVx = (o.lane <= this.player.laneX ? -1 : 1) * 260;
-      o.smashVy = -340;
-      o.smashRot = 6.5;
+      o.smashVx = (o.lane <= this.player.laneX ? -1 : 1) * 230;
+      o.smashVy = -280;
+      o.smashRot = 5.5;
       this.obstaclesSmashed++;
-      this.bonusScore += shieldLvl * 25;
+      this.addScoreDelta(shieldLvl * 25);
+      this.comboCount = 0;
+      this.comboTimer = 0;
+      this.feverProgress = Math.max(0, this.feverProgress - 0.35);
       this.player.hasShield = false;
       this.player.invulnTimer = 1.0 + shieldLvl * 0.35;
       this.player.hitTimer = 0.25;
-      this.shakeMagnitude = Math.max(this.shakeMagnitude, 14);
+      this.hitStopTimer = 0.035;
+      this.shakeMagnitude = Math.max(this.shakeMagnitude, 10);
       this.sound.playShieldBreak();
-      this.triggerHaptic([35, 30, 25]);
-      this.spawnBurst(pos.x, pos.y, 24, ['#fde68a', '#f59e0b', '#d98a3f', '#fffbeb'], 'rect');
-      this.spawnCelebrationEffect(pos.x, pos.y);
-      this.addFloatingText('ניגבת את המכשול!', pos.x, pos.y - 34, '#fef08a', '#78350f', 1.28);
+      this.triggerHaptic([30, 25, 20]);
+      this.spawnBurst(pos.x, pos.y, 9, ['#fde68a', '#f59e0b', '#d98a3f'], 'rect');
+      this.addFloatingText('ניגבת את המכשול!', pos.x, pos.y - 24, '#fef08a', '#78350f', 1.05);
       this.emitHud(true);
       return;
     }
 
-    this.triggerHaptic([55, 35, 70]);
+    this.triggerHaptic([50, 30, 60]);
+    this.hitStopTimer = 0.035;
+    if (!this.reviveUsed) {
+      this.phase = 'revive';
+      this.reviveTimer = 4.0;
+      this.lastHitFxX = pos.x;
+      this.lastHitFxY = pos.y;
+      this.shakeMagnitude = 12;
+      this.player.hitTimer = 0.35;
+      this.sound.playCrash();
+      this.emitHud(true);
+      return;
+    }
+
     this.triggerGameOver(pos.x, pos.y);
+  }
+
+  public revivePlayer(): void {
+    if (this.phase !== 'revive' || this.reviveUsed) return;
+    this.reviveUsed = true;
+    this.reviveTimer = 0;
+    this.obstacles = this.obstacles.filter((o) => o.z > 28);
+    this.player.invulnTimer = 3.0;
+    this.player.hitTimer = 0;
+    this.player.crashProgress = 0;
+    this.phase = 'paused';
+    this.sound.playHummus();
+    this.emitHud(true);
+  }
+
+  public declineRevive(): void {
+    if (this.phase !== 'revive') return;
+    this.reviveUsed = true;
+    this.reviveTimer = 0;
+    this.triggerGameOver(this.lastHitFxX, this.lastHitFxY);
   }
 
   private triggerGameOver(fxX: number, fxY: number): void {
     this.phase = 'gameover';
     this.sound.stopMusic();
-    this.shakeMagnitude = 18;
+    this.shakeMagnitude = 14;
     this.player.hitTimer = 0.4;
     this.player.crashProgress = 0.01;
-    this.spawnBurst(fxX, fxY, 26, ['#ef4444', '#f97316', '#fde047', '#d98a3f'], 'rect');
-    this.addFloatingText('אופס! נתקעת!', fxX, fxY - 38, '#fecaca', '#7f1d1d', 1.26);
+    this.spawnBurst(fxX, fxY, 10, ['#ef4444', '#f97316', '#fde047'], 'rect');
+    this.showEventBanner('אופס! נתקעת!');
 
     const finalScore = this.getCurrentScore();
     const finalDist = Math.floor(this.distance);
@@ -965,18 +1549,18 @@ export class GameEngine {
   private spawnDustBurst(intensity: number): void {
     const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
     const p = project(proj, this.player.laneX, 0, 0);
-    const count = Math.max(2, Math.round(7 * intensity));
+    const count = Math.max(2, Math.round(4 * intensity));
     for (let i = 0; i < count; i++) {
-      this.particles.push({
-        x: p.x + (Math.random() - 0.5) * 38,
-        y: p.y + (Math.random() - 0.5) * 8,
-        vx: (Math.random() - 0.5) * 140 * intensity,
-        vy: -25 - Math.random() * 85 * intensity,
-        size: 5 + Math.random() * 7 * intensity,
-        color: i % 2 === 0 ? 'rgba(254, 243, 199, 0.9)' : 'rgba(214, 180, 124, 0.85)',
-        life: 0.36 + Math.random() * 0.2,
-        maxLife: 0.56,
-        gravity: 160,
+      this.pushParticle({
+        x: p.x + (Math.random() - 0.5) * 30,
+        y: p.y + (Math.random() - 0.5) * 6,
+        vx: (Math.random() - 0.5) * 110 * intensity,
+        vy: -20 - Math.random() * 65 * intensity,
+        size: 3.5 + Math.random() * 4 * intensity,
+        color: i % 2 === 0 ? 'rgba(254, 243, 199, 0.78)' : 'rgba(214, 180, 124, 0.72)',
+        life: 0.28 + Math.random() * 0.16,
+        maxLife: 0.44,
+        gravity: 140,
         shape: 'circle',
         rotation: 0,
         vRot: 0,
@@ -987,68 +1571,74 @@ export class GameEngine {
   private spawnCosmeticTrailParticle(trailId: string): void {
     const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
     const p = project(proj, this.player.laneX, 0, this.player.y + 0.08);
-    let palette = ['#facc15', '#fef3c7', '#d97706'];
+    let palette = ['#facc15', '#fef3c7'];
     let shape: Particle['shape'] = 'circle';
 
     if (trailId === 'trail_banana') {
-      palette = ['#fef08a', '#facc15', '#eab308'];
+      palette = ['#fef08a', '#facc15'];
       shape = 'star';
     } else if (trailId === 'trail_cyber') {
-      palette = ['#22d3ee', '#38bdf8', '#a5f3fc'];
+      palette = ['#22d3ee', '#38bdf8'];
       shape = 'rect';
     } else if (trailId === 'trail_eggplant') {
-      palette = ['#a855f7', '#ec4899', '#f97316'];
+      palette = ['#a855f7', '#ec4899'];
       shape = 'drop';
     }
 
-    this.particles.push({
-      x: p.x + (Math.random() - 0.5) * 28,
-      y: p.y + Math.random() * 8,
-      vx: (Math.random() - 0.5) * 65,
-      vy: 60 + Math.random() * 85,
-      size: 6 + Math.random() * 6,
+    this.pushParticle({
+      x: p.x + (Math.random() - 0.5) * 24,
+      y: p.y + Math.random() * 6,
+      vx: (Math.random() - 0.5) * 50,
+      vy: 45 + Math.random() * 60,
+      size: 3.5 + Math.random() * 3.5,
       color: palette[Math.floor(Math.random() * palette.length)],
-      life: 0.42 + Math.random() * 0.22,
-      maxLife: 0.64,
-      gravity: trailId === 'trail_eggplant' ? -90 : 40,
+      life: 0.34 + Math.random() * 0.16,
+      maxLife: 0.5,
+      gravity: trailId === 'trail_eggplant' ? -70 : 35,
       shape,
       rotation: Math.random() * Math.PI * 2,
-      vRot: (Math.random() - 0.5) * 6,
+      vRot: (Math.random() - 0.5) * 5,
     });
   }
 
   private spawnCelebrationEffect(x: number, y: number): void {
     const fx = this.equippedGear.effect;
     if (!fx) return;
-    this.player.celebrateTimer = 0.45;
+    this.player.celebrateTimer = 0.35;
     if (fx === 'fx_confetti') {
-      this.spawnBurst(x, y - 24, 24, ['#ec4899', '#facc15', '#38bdf8', '#22c55e', '#f97316'], 'rect');
+      this.spawnBurst(x, y - 18, 9, ['#ec4899', '#facc15', '#38bdf8', '#22c55e'], 'rect');
     } else if (fx === 'fx_fireworks') {
-      this.spawnBurst(x, y - 34, 26, ['#fef08a', '#818cf8', '#22d3ee', '#f472b6', '#ffffff'], 'star');
+      this.spawnBurst(x, y - 24, 10, ['#fef08a', '#818cf8', '#22d3ee'], 'star');
     } else if (fx === 'fx_hummus_party') {
-      this.spawnBurst(x, y - 20, 22, ['#facc15', '#fde68a', '#d97706', '#fef3c7'], 'circle');
-      this.spawnBurst(x, y - 42, 12, ['#fef08a', '#f59e0b'], 'star');
+      this.spawnBurst(x, y - 16, 9, ['#facc15', '#fde68a', '#d97706'], 'circle');
     }
   }
 
   private spawnTurboJetParticle(): void {
     const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
     const p = project(proj, this.player.laneX, 0, this.player.y + 0.14);
-    const colors = ['#86efac', '#fef08a', '#38bdf8', '#fde047'];
-    this.particles.push({
-      x: p.x + (Math.random() - 0.5) * 34,
-      y: p.y + Math.random() * 14,
-      vx: (Math.random() - 0.5) * 90,
-      vy: 140 + Math.random() * 130,
-      size: 7 + Math.random() * 10,
+    const colors = ['#86efac', '#fef08a', '#38bdf8'];
+    this.pushParticle({
+      x: p.x + (Math.random() - 0.5) * 26,
+      y: p.y + Math.random() * 10,
+      vx: (Math.random() - 0.5) * 65,
+      vy: 110 + Math.random() * 90,
+      size: 4 + Math.random() * 4.5,
       color: colors[Math.floor(Math.random() * colors.length)],
-      life: 0.42 + Math.random() * 0.25,
-      maxLife: 0.67,
-      gravity: -80,
+      life: 0.32 + Math.random() * 0.18,
+      maxLife: 0.5,
+      gravity: -65,
       shape: 'bubble',
       rotation: 0,
       vRot: 0,
     });
+  }
+
+  private pushParticle(p: Particle): void {
+    if (this.particles.length >= MAX_PARTICLES) {
+      this.particles.shift();
+    }
+    this.particles.push(p);
   }
 
   private spawnBurst(
@@ -1058,24 +1648,25 @@ export class GameEngine {
     palette: string[],
     shape: Particle['shape']
   ): void {
-    for (let i = 0; i < count; i++) {
+    const capped = Math.max(1, Math.min(12, count));
+    for (let i = 0; i < capped; i++) {
       const angle = Math.random() * Math.PI * 2;
-      const spd = 90 + Math.random() * 240;
-      const life = 0.45 + Math.random() * 0.38;
-      this.particles.push({
+      const spd = 65 + Math.random() * 155;
+      const life = 0.32 + Math.random() * 0.24;
+      this.pushParticle({
         x,
         y,
         vx: Math.cos(angle) * spd,
-        vy: Math.sin(angle) * spd - 90,
-        size: shape === 'rect' ? 8 + Math.random() * 8 : shape === 'star' ? 6 + Math.random() * 5 : 5 + Math.random() * 6,
+        vy: Math.sin(angle) * spd - 60,
+        size: shape === 'rect' ? 4.5 + Math.random() * 4 : shape === 'star' ? 3.5 + Math.random() * 3 : 3 + Math.random() * 3.5,
         color: palette[i % palette.length],
         stroke: shape === 'rect' ? '#0f2942' : undefined,
         life,
         maxLife: life,
-        gravity: shape === 'bubble' ? 90 : 480,
+        gravity: shape === 'bubble' ? 75 : 420,
         shape,
         rotation: Math.random() * Math.PI * 2,
-        vRot: (Math.random() - 0.5) * 10,
+        vRot: (Math.random() - 0.5) * 8,
       });
     }
   }
@@ -1088,23 +1679,27 @@ export class GameEngine {
     stroke: string,
     scale: number
   ): void {
-    const clampedX = Math.max(78, Math.min(this.width - 78, x));
-    const clampedY = Math.max(114, y);
+    // Hard cap: max 2 crisp fast-fading floating popups tucked above Leroy (zero overlapping text piles!)
+    const clampedX = Math.max(76, Math.min(this.width - 76, x));
+    const clampedY = Math.max(122, Math.min(this.height * 0.58, y));
+    if (this.floatingTexts.length >= MAX_FLOATING_TEXTS) {
+      this.floatingTexts.shift();
+    }
     for (const existing of this.floatingTexts) {
-      if (Math.abs(existing.x - clampedX) < 110 && Math.abs(existing.y - clampedY) < 36) {
-        existing.y -= 32;
+      if (Math.abs(existing.x - clampedX) < 120 && Math.abs(existing.y - clampedY) < 30) {
+        existing.y = Math.max(108, existing.y - 26);
       }
     }
     this.floatingTexts.push({
       text,
       x: clampedX,
       y: clampedY,
-      vy: -68,
+      vy: -52,
       color,
       stroke,
-      scale,
-      life: 0.92,
-      maxLife: 0.92,
+      scale: Math.min(1.06, scale),
+      life: FLOATING_TEXT_LIFE,
+      maxLife: FLOATING_TEXT_LIFE,
     });
   }
 
@@ -1121,14 +1716,22 @@ export class GameEngine {
     for (const ft of this.floatingTexts) {
       ft.life -= dt;
       ft.y += ft.vy * dt;
-      ft.vy *= Math.pow(0.2, dt);
+      ft.vy *= Math.pow(0.25, dt);
     }
     this.floatingTexts = this.floatingTexts.filter((ft) => ft.life > 0);
   }
 
   private render(): void {
     const baseSpeed = computeBaseSpeed(this.distance, this.runTime);
-    const speedRatio = Math.max(0, Math.min(1, (baseSpeed - 17.5) / (52 - 17.5)));
+    const speedRatio = Math.max(
+      0,
+      Math.min(1, (baseSpeed - BASE_START_SPEED) / (MAX_RUN_SPEED - BASE_START_SPEED))
+    );
+    const beatPulse = this.sound.getBeatPulse(this.time);
+    const recordGateZ =
+      this.phase === 'playing' && this.recordGateDistance >= 40
+        ? this.recordGateDistance - this.distance
+        : null;
     renderGame(this.ctx, this.assets, {
       time: this.time,
       distance: this.distance,
@@ -1139,6 +1742,11 @@ export class GameEngine {
       turboZoom: this.turboZoom,
       speedRatio,
       feverActive: this.feverTimer > 0,
+      goldenRushActive: this.goldenRushTimer > 0,
+      boostExpiring: this.boostExpiring,
+      beatPulse,
+      recordGateZ,
+      recordGateLabel: this.recordGateLabel || '🏆 שער השיא!',
       player: this.player,
       equippedGear: this.equippedGear,
       obstacles: this.obstacles,
@@ -1160,7 +1768,8 @@ export class GameEngine {
       bestDistance: this.bestDistance,
       isNewHighScore: this.isNewHighScore,
       coinsEarned: this.coinsEarned,
-      totalCoins: this.walletCoins + (this.phase === 'playing' ? this.coinsEarned : 0),
+      totalCoins:
+        this.walletCoins + (this.phase === 'playing' || this.phase === 'revive' ? this.coinsEarned : 0),
       maxCombo: this.maxCombo,
       obstaclesSmashed: this.obstaclesSmashed,
       obstaclesJumped: this.obstaclesJumped,
@@ -1178,13 +1787,45 @@ export class GameEngine {
     const turboRatio = turboActive ? Math.max(0, this.player.turboTimer / this.player.turboDuration) : 0;
     const feverActive = this.feverTimer > 0;
     const feverRemainingRatio = feverActive ? Math.max(0, this.feverTimer / this.feverDuration) : 0;
+    const goldenRushActive = this.goldenRushTimer > 0;
+    const goldenRushRemainingRatio = goldenRushActive
+      ? Math.max(0, this.goldenRushTimer / GOLDEN_RUSH_DURATION)
+      : 0;
+    const beatPulse = this.sound.getBeatPulse(this.time);
     const muted = this.sound.isMuted();
     const musicMuted = this.sound.isMusicMuted();
-    const activeTrack = (this.equippedGear.music as MusicTrackId | undefined) ?? 'track_hummus_groove';
+    const activeTrack = this.sound.getActiveTrackId();
+    const currentLyric =
+      this.phase === 'playing' && !musicMuted ? this.sound.getCurrentLyricLine(activeTrack) : null;
+    const boostCooldownActive = this.isGlobalBoostCooldownActive();
     const magnetLevel = this.upgrades.upg_magnet ?? 0;
-    const totalCoins = this.walletCoins + (this.phase === 'playing' ? this.coinsEarned : 0);
+    const totalCoins =
+      this.walletCoins + (this.phase === 'playing' || this.phase === 'revive' ? this.coinsEarned : 0);
 
-    const sig = `${this.phase}|${score}|${distance}|${this.highScore}|${this.coinsEarned}|${totalCoins}|${speedMetersPerSec}|${difficultyPhase}|${this.comboCount}|${multiplier}|${this.player.hasShield}|${this.player.invulnTimer.toFixed(1)}|${magnetLevel}|${this.player.turboCharge}|${turboActive}|${turboRatio.toFixed(2)}|${this.feverProgress.toFixed(2)}|${feverActive}|${feverRemainingRatio.toFixed(2)}|${muted}|${musicMuted}|${activeTrack}`;
+    const hoverRemainingRatio =
+      this.player.hoverBoardTimer > 0 ? Math.max(0, this.player.hoverBoardTimer / HOVER_DURATION) : 0;
+    const giantBananaRemainingRatio =
+      this.player.giantBananaTimer > 0
+        ? Math.max(0, this.player.giantBananaTimer / GIANT_BANANA_DURATION)
+        : 0;
+    const magnetRemainingRatio =
+      this.player.magnetTimer > 0 ? Math.max(0, this.player.magnetTimer / MAGNET_DURATION) : 0;
+
+    const targetRivalDist =
+      this.rivalDistance > 40 ? this.rivalDistance : this.bestDistance >= 40 ? this.bestDistance : 0;
+    const targetRivalLabel =
+      this.rivalDistance > 40 && this.rivalName ? this.rivalName : 'השיא שלך';
+    const remainingToRival = targetRivalDist > 0 ? Math.ceil(targetRivalDist - this.distance) : null;
+    const showRival =
+      this.phase === 'playing' &&
+      remainingToRival !== null &&
+      remainingToRival > 0 &&
+      remainingToRival <= 250;
+
+    const scoreDeltaPopup = this.scoreDeltaTimer > 0 ? this.scoreDeltaAccum : 0;
+    const coinDeltaPopup = this.coinDeltaTimer > 0 ? this.coinDeltaAccum : 0;
+
+    const sig = `${this.phase}|${score}|${distance}|${this.highScore}|${this.coinsEarned}|${totalCoins}|${speedMetersPerSec}|${difficultyPhase}|${this.comboCount}|${multiplier}|${this.player.hasShield}|${this.player.invulnTimer.toFixed(1)}|${magnetLevel}|${this.player.turboCharge}|${turboActive}|${turboRatio.toFixed(2)}|${this.feverProgress.toFixed(2)}|${feverActive}|${feverRemainingRatio.toFixed(2)}|${goldenRushActive}|${goldenRushRemainingRatio.toFixed(2)}|${hoverRemainingRatio.toFixed(2)}|${giantBananaRemainingRatio.toFixed(2)}|${magnetRemainingRatio.toFixed(2)}|${this.boostExpiring}|${boostCooldownActive}|${this.eventBanner ?? ''}|${scoreDeltaPopup}|${coinDeltaPopup}|${this.floatingTexts.length}|${this.tutorialPrompt ?? ''}|${showRival ? remainingToRival : ''}|${this.reviveTimer.toFixed(1)}|${beatPulse > 0.55 ? 1 : 0}|${muted}|${musicMuted}|${activeTrack}|${currentLyric ?? ''}`;
     if (!force && sig === this.lastHudSignature) return;
     this.lastHudSignature = sig;
 
@@ -1208,9 +1849,26 @@ export class GameEngine {
       feverProgress: this.feverProgress,
       feverActive,
       feverRemainingRatio,
+      goldenRushActive,
+      goldenRushRemainingRatio,
+      hoverRemainingRatio,
+      giantBananaRemainingRatio,
+      magnetRemainingRatio,
+      tutorialPrompt: this.tutorialPrompt,
+      rivalName: showRival ? targetRivalLabel : null,
+      rivalRemainingMeters: showRival ? remainingToRival : null,
+      beatPulse,
+      reviveTimeLeft: this.reviveTimer,
       muted,
       musicMuted,
       activeTrack,
+      currentLyric,
+      boostExpiring: this.boostExpiring,
+      boostCooldownActive,
+      eventBanner: this.eventBanner,
+      scoreDeltaPopup,
+      coinDeltaPopup,
+      floatingTextCount: this.floatingTexts.length,
       stats: this.buildStats(),
     });
   }
@@ -1260,6 +1918,9 @@ export class GameEngine {
       get musicMuted() {
         return engine.sound.isMusicMuted();
       },
+      get audio() {
+        return engine.sound.getAudioDiagnostics();
+      },
       get player() {
         return {
           targetLane: engine.player.targetLane,
@@ -1287,12 +1948,12 @@ export class GameEngine {
         if (kind === 'shield') {
           engine.player.hasShield = true;
           engine.counts.hummus++;
-          engine.bonusScore += 40;
-          engine.addFloatingText('מגן ניגוב!', pPos.x, pPos.y - 24, '#fef08a', '#78350f', 1.2);
+          engine.addScoreDelta(40);
+          engine.addFloatingText('🛡️ מגן ניגוב!', pPos.x, pPos.y - 20, '#fef08a', '#78350f', 1.0);
           engine.emitHud(true);
         } else if (kind === 'turbo') {
           engine.counts.beans += 3;
-          engine.bonusScore += 90;
+          engine.addScoreDelta(90);
           engine.activateTurbo();
           engine.emitHud(true);
         } else {

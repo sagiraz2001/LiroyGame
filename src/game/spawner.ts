@@ -11,19 +11,27 @@ import {
 const LANES: readonly Lane[] = [-1, 0, 1];
 const SPAWN_Z = 108;
 
+export const BASE_START_SPEED = 17.0;
+export const MAX_RUN_SPEED = 34.0;
+export const MAX_BOOST_SPEED = 41.0;
+
 /**
- * Calm, forgiving start (~17.5 m/s for the first 10-15 seconds), smoothly ramping
- * upward with both distance and elapsed run time up to 52 m/s.
+ * Human-playable asymptotic speed curve:
+ * - Welcoming opening (~17.0 -> 21.5 m/s over first 10s)
+ * - Smoothly approaches MAX_RUN_SPEED (34.0 m/s) so every obstacle
+ *   stays readable for >= 1.5s from z=52 (and >= 3.1s from horizon) even at 5,000m+!
+ * - Difficulty scales via smarter obstacle patterns, NOT hyperspeed.
  */
 export function computeBaseSpeed(distance: number, runTime = 0): number {
-  const calmRamp = Math.min(5, runTime * 0.42);
-  const progressRamp = Math.max(0, distance - 120) * 0.024 + Math.max(0, runTime - 12) * 0.16;
-  return Math.min(52, 17.5 + calmRamp + progressRamp);
+  const openingRamp = Math.min(4.5, runTime * 0.45);
+  const dProgress = Math.max(0, distance - 160);
+  const curveRamp = 12.5 * (1 - Math.exp(-dProgress / 1100));
+  return Math.min(MAX_RUN_SPEED, BASE_START_SPEED + openingRamp + curveRamp);
 }
 
 export function getDifficultyPhase(distance: number, runTime: number): DifficultyPhase {
-  if (distance < 180 && runTime < 15) return 1;
-  if (distance < 480 && runTime < 35) return 2;
+  if (distance < 160 && runTime < 10) return 1;
+  if (distance < 460 && runTime < 28) return 2;
   return 3;
 }
 
@@ -46,12 +54,12 @@ function shuffle<T>(items: T[]): T[] {
 
 export class Spawner {
   private nextId = 1;
-  private nextObstacleDist = 36;
+  private nextObstacleDist = 38;
   private lastSafeLane: Lane = 0;
   private distSinceHummus = 0;
-  private nextHummusInterval = 110;
+  private nextHummusInterval = 185;
   private distSinceBeans = 0;
-  private nextBeansInterval = 68;
+  private nextBeansInterval = 225;
   private rowCount = 0;
 
   public reset(): void {
@@ -59,21 +67,29 @@ export class Spawner {
     this.nextObstacleDist = 38;
     this.lastSafeLane = 0;
     this.distSinceHummus = 0;
-    this.nextHummusInterval = randomRange(95, 138);
+    this.nextHummusInterval = randomRange(165, 235);
     this.distSinceBeans = 0;
-    this.nextBeansInterval = randomRange(62, 92);
+    this.nextBeansInterval = randomRange(195, 265);
     this.rowCount = 0;
   }
 
+  public syncDistance(distance: number): void {
+    this.nextObstacleDist = distance + 34;
+    this.distSinceHummus = 0;
+    this.distSinceBeans = 0;
+  }
+
   public seedOpening(collectibles: CollectibleEntity[]): void {
-    // Welcoming slow-paced opening trail: bananas -> coins -> jump fish!
+    // Welcoming opening: 3 ground bananas -> 3 ground coins -> unmistakable parabolic aerial fish jump arc!
     for (let i = 0; i < 3; i++) {
-      collectibles.push(this.makeCollectible('banana', 0, 24 + i * 3.2, 0.14));
+      collectibles.push(this.makeCollectible('banana', 0, 22 + i * 3.0, 0.14));
     }
     for (let i = 0; i < 3; i++) {
-      collectibles.push(this.makeCollectible('coin', 0, 38 + i * 3.0, 0.18));
+      collectibles.push(this.makeCollectible('coin', 0, 35 + i * 3.0, 0.16));
     }
-    collectibles.push(this.makeCollectible('fish', 0, 52, 0.88));
+    collectibles.push(this.makeCollectible('banana', 0, 48.5, 1.02));
+    collectibles.push(this.makeCollectible('fish', 0, 52.0, 1.62));
+    collectibles.push(this.makeCollectible('banana', 0, 55.5, 1.02));
   }
 
   private makeObstacle(kind: ObstacleKind, lane: Lane, z: number): ObstacleEntity {
@@ -122,7 +138,9 @@ export class Spawner {
     hasShield: boolean,
     turboActive: boolean,
     obstacles: ObstacleEntity[],
-    collectibles: CollectibleEntity[]
+    collectibles: CollectibleEntity[],
+    goldenRushActive = false,
+    canSpawnBoost = true
   ): void {
     this.distSinceHummus += deltaDist;
     this.distSinceBeans += deltaDist;
@@ -131,37 +149,95 @@ export class Spawner {
       return;
     }
 
+    const activeCollectibles = collectibles.filter((c) => !c.collected && c.z > 0).length;
+
+    if (goldenRushActive) {
+      // Bonus Golden Fish Rush — still interactive with 1 low hurdle and elevated golden fish arc!
+      this.rowCount++;
+      const hurdleLane = LANES[this.rowCount % 3];
+      const coinLane = LANES[(this.rowCount + 1) % 3];
+      obstacles.push(this.makeObstacle('low', hurdleLane, SPAWN_Z));
+      collectibles.push(this.makeCollectible('fish', hurdleLane, SPAWN_Z - 3.0, 1.5, true));
+      collectibles.push(this.makeCollectible('fish', hurdleLane, SPAWN_Z, 1.66, true));
+      collectibles.push(this.makeCollectible('fish', hurdleLane, SPAWN_Z + 3.0, 1.5, true));
+      if (activeCollectibles < 12) {
+        collectibles.push(this.makeCollectible('coin', coinLane, SPAWN_Z - 2.4, 0.16));
+        collectibles.push(this.makeCollectible('coin', coinLane, SPAWN_Z + 2.4, 0.16));
+      }
+      this.nextObstacleDist = distance + Math.max(24, baseSpeed * 0.88);
+      return;
+    }
+
     this.rowCount++;
     const phase = getDifficultyPhase(distance, runTime);
 
-    // STRICT 3-lane fairness: ALWAYS preserve at least 1 completely open lane
+    // STRICT 3-lane fairness: NEVER block all 3 lanes with impassable full blockers!
     const safeLane: Lane = this.pickFairSafeLane(phase);
     const otherLanes = shuffle(LANES.filter((l) => l !== safeLane));
     const blockedObstacles: Array<{ lane: Lane; kind: ObstacleKind }> = [];
+    let extraGapZ = 0;
+    let nextSafeLane: Lane = safeLane;
+    let safeLaneHasHurdle = false;
 
     if (phase === 1) {
-      // Calm intro: 1 simple low or high obstacle (never a sudden wall at the start!)
-      const kind: ObstacleKind = this.rowCount % 2 === 1 ? 'low' : 'high';
-      blockedObstacles.push({ lane: otherLanes[0], kind });
+      if (this.rowCount <= 3) {
+        // Calm intro: 1 simple low or high obstacle
+        const kind: ObstacleKind = this.rowCount % 2 === 1 ? 'low' : 'high';
+        blockedObstacles.push({ lane: otherLanes[0], kind });
+      } else {
+        const count = Math.random() < 0.45 ? 2 : 1;
+        for (let i = 0; i < count; i++) {
+          const kind: ObstacleKind = i === 0 ? randomItem(['low', 'high'] as const) : randomItem(['low', 'high', 'full'] as const);
+          blockedObstacles.push({ lane: otherLanes[i], kind });
+        }
+      }
     } else if (phase === 2) {
-      // Mid escalation: 1 or 2 obstacles introducing full blockers cleanly
-      const count = Math.random() < 0.56 ? 2 : 1;
-      for (let i = 0; i < count; i++) {
-        const lane = otherLanes[i];
-        const kind: ObstacleKind =
-          i === 0
-            ? randomItem(['low', 'high', 'full'] as const)
-            : Math.random() < 0.35
-              ? 'full'
-              : randomItem(['low', 'high'] as const);
-        blockedObstacles.push({ lane, kind });
+      const patternRoll = Math.random();
+      if (patternRoll < 0.30) {
+        // Skill Gate: 2 full blockers + 1 playable jump-over or slide-under in safe lane
+        blockedObstacles.push({ lane: otherLanes[0], kind: 'full' });
+        blockedObstacles.push({ lane: otherLanes[1], kind: 'full' });
+        const gateKind: ObstacleKind = Math.random() < 0.55 ? 'low' : 'high';
+        blockedObstacles.push({ lane: safeLane, kind: gateKind });
+        safeLaneHasHurdle = true;
+      } else if (patternRoll < 0.50) {
+        // Staggered Weave: 2 blockers now, then a spaced follow-up on safeLane forcing a lateral weave
+        blockedObstacles.push({ lane: otherLanes[0], kind: 'full' });
+        blockedObstacles.push({ lane: otherLanes[1], kind: randomItem(['low', 'high'] as const) });
+        const staggerZ = Math.max(20, baseSpeed * 0.78);
+        const followKind: ObstacleKind = randomItem(['low', 'high', 'full'] as const);
+        obstacles.push(this.makeObstacle(followKind, safeLane, SPAWN_Z + staggerZ));
+        const adjChoices = LANES.filter((l) => l !== safeLane && Math.abs(l - safeLane) === 1);
+        nextSafeLane = randomItem(adjChoices);
+        extraGapZ = staggerZ;
+      } else {
+        // Standard 2-obstacle row leaving 1 completely open lane
+        blockedObstacles.push({ lane: otherLanes[0], kind: 'full' });
+        blockedObstacles.push({ lane: otherLanes[1], kind: randomItem(['low', 'high'] as const) });
       }
     } else {
-      // High-intensity late pier: 2 obstacles per row, 1 lane strictly clear
-      for (let i = 0; i < 2; i++) {
-        const lane = otherLanes[i];
-        const kind = randomItem(['low', 'high', 'full', 'full'] as const);
-        blockedObstacles.push({ lane, kind });
+      const patternRoll = Math.random();
+      if (patternRoll < 0.45) {
+        // Intense Skill Gate: 2 full blockers + mandatory Jump/Slide gate
+        blockedObstacles.push({ lane: otherLanes[0], kind: 'full' });
+        blockedObstacles.push({ lane: otherLanes[1], kind: 'full' });
+        const gateKind: ObstacleKind = Math.random() < 0.52 ? 'low' : 'high';
+        blockedObstacles.push({ lane: safeLane, kind: gateKind });
+        safeLaneHasHurdle = true;
+      } else if (patternRoll < 0.75) {
+        // Intense Staggered Weave sequence
+        blockedObstacles.push({ lane: otherLanes[0], kind: 'full' });
+        blockedObstacles.push({ lane: otherLanes[1], kind: randomItem(['full', 'low', 'high'] as const) });
+        const staggerZ = Math.max(19, baseSpeed * 0.74);
+        const followKind: ObstacleKind = randomItem(['low', 'high', 'full'] as const);
+        obstacles.push(this.makeObstacle(followKind, safeLane, SPAWN_Z + staggerZ));
+        const adjChoices = LANES.filter((l) => l !== safeLane && Math.abs(l - safeLane) === 1);
+        nextSafeLane = randomItem(adjChoices);
+        extraGapZ = staggerZ;
+      } else {
+        // Classic 2-obstacle row with open safe lane
+        blockedObstacles.push({ lane: otherLanes[0], kind: randomItem(['full', 'low', 'high'] as const) });
+        blockedObstacles.push({ lane: otherLanes[1], kind: randomItem(['full', 'low', 'high'] as const) });
       }
     }
 
@@ -169,101 +245,130 @@ export class Spawner {
       obstacles.push(this.makeObstacle(item.kind, item.lane, SPAWN_Z));
     }
 
-    // Guiding jump arcs (bananas/coins + elevated fish) & slide trails
+    // Guiding parabolic aerial fish arcs over low hurdles & compact ground slide trails
     let placedSpecial = false;
-    for (const item of blockedObstacles) {
-      if (item.kind === 'low' && Math.random() < 0.72) {
-        const arcHeights = [0.26, 0.78, 1.05, 0.78, 0.26];
-        const arcOffsets = [-5.4, -2.7, 0, 2.7, 5.4];
-        const useCoins = Math.random() < 0.35;
-        arcOffsets.forEach((dz, idx) => {
-          const isPeakFish = idx === 2 && !placedSpecial && Math.random() < 0.55;
-          if (isPeakFish) {
-            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z + dz, 1.0));
+    if (activeCollectibles < 12) {
+      for (const item of blockedObstacles) {
+        if (item.kind === 'low' && Math.random() < 0.74) {
+          const arcRoll = Math.random();
+          if (arcRoll < 0.25) {
+            // 3-fish parabolic rainbow jump arc over the hurdle!
+            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z - 2.8, 1.42));
+            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z, 1.66));
+            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z + 2.8, 1.42));
             placedSpecial = true;
           } else {
-            collectibles.push(
-              this.makeCollectible(useCoins ? 'coin' : 'banana', item.lane, SPAWN_Z + dz, arcHeights[idx])
-            );
+            const arcOffsets = [-5.6, -2.8, 0, 2.8, 5.6];
+            const arcHeights = [0.34, 1.04, 1.64, 1.04, 0.34];
+            const useCoins = Math.random() < 0.35;
+            arcOffsets.forEach((dz, idx) => {
+              const isPeakFish = idx === 2 && !placedSpecial && Math.random() < 0.65;
+              if (isPeakFish) {
+                collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z + dz, 1.64));
+                placedSpecial = true;
+              } else {
+                collectibles.push(
+                  this.makeCollectible(useCoins ? 'coin' : 'banana', item.lane, SPAWN_Z + dz, arcHeights[idx])
+                );
+              }
+            });
           }
-        });
-      } else if (item.kind === 'high' && Math.random() < 0.62) {
-        const lineKind: RunCollectibleKind = Math.random() < 0.42 ? 'coin' : 'banana';
-        for (const dz of [-3.4, 0, 3.4]) {
-          collectibles.push(this.makeCollectible(lineKind, item.lane, SPAWN_Z + dz, 0.12));
+          break; // keep screen uncluttered: max 1 arc per row!
+        } else if (item.kind === 'high' && Math.random() < 0.52 && activeCollectibles < 10) {
+          const lineKind: RunCollectibleKind = Math.random() < 0.42 ? 'coin' : 'banana';
+          for (const dz of [-3.0, 0, 3.0]) {
+            collectibles.push(this.makeCollectible(lineKind, item.lane, SPAWN_Z + dz, 0.12));
+          }
+          break;
         }
       }
     }
 
-    // Safe lane rewards: power-ups, coins, bananas, eggplants, and elevated fish
+    // Safe lane rewards — skip when safeLane already carries a hurdle or screen is near item cap
+    const shouldSpawnBeans =
+      canSpawnBoost && !turboActive && this.distSinceBeans >= this.nextBeansInterval;
     const shouldSpawnHummus =
-      this.distSinceHummus >= this.nextHummusInterval && (!hasShield || this.distSinceHummus >= 220);
-    const shouldSpawnBeans = !turboActive && this.distSinceBeans >= this.nextBeansInterval;
+      canSpawnBoost && !hasShield && this.distSinceHummus >= this.nextHummusInterval;
 
-    if (shouldSpawnBeans) {
-      const isGolden = Math.random() < 0.16;
-      collectibles.push(this.makeCollectible('beans', safeLane, SPAWN_Z, 0.24, isGolden));
-      this.distSinceBeans = 0;
-      this.nextBeansInterval = randomRange(90, 138);
-    } else if (shouldSpawnHummus) {
-      collectibles.push(this.makeCollectible('hummus', safeLane, SPAWN_Z, 0.24));
-      this.distSinceHummus = 0;
-      this.nextHummusInterval = hasShield ? randomRange(175, 230) : randomRange(130, 190);
-    } else {
-      const roll = Math.random();
-      if (roll < 0.34) {
-        // Banana line
-        const count = phase === 1 ? 3 : 3 + Math.floor(Math.random() * 3);
-        const startZ = SPAWN_Z - ((count - 1) * 2.6) / 2;
-        for (let i = 0; i < count; i++) {
-          collectibles.push(this.makeCollectible('banana', safeLane, startZ + i * 2.6, 0.14));
+    if (!safeLaneHasHurdle && extraGapZ === 0) {
+      if (phase >= 2 && Math.random() < 0.08 && activeCollectibles < 10) {
+        // Wooden Boost Ramp launching Leroy into a high sky ribbon!
+        obstacles.push(this.makeObstacle('ramp', safeLane, SPAWN_Z));
+        for (let i = 0; i < 4; i++) {
+          collectibles.push(
+            this.makeCollectible(
+              i === 2 ? 'fish' : 'coin',
+              safeLane,
+              SPAWN_Z + 8 + i * 4.5,
+              1.95 + Math.sin((i / 3) * Math.PI) * 0.5,
+              i === 2
+            )
+          );
         }
-      } else if (roll < 0.64) {
-        // Shiny coin strip inviting lane flow & fueling Leroy's Shop!
-        const count = phase === 1 ? 3 : 4;
-        const startZ = SPAWN_Z - ((count - 1) * 2.5) / 2;
-        for (let i = 0; i < count; i++) {
-          collectibles.push(this.makeCollectible('coin', safeLane, startZ + i * 2.5, 0.2));
+      } else if (shouldSpawnBeans) {
+        const isGolden = Math.random() < 0.06;
+        collectibles.push(this.makeCollectible('beans', safeLane, SPAWN_Z, 0.18, isGolden));
+        this.distSinceBeans = 0;
+        this.nextBeansInterval = randomRange(220, 320);
+      } else if (shouldSpawnHummus) {
+        collectibles.push(this.makeCollectible('hummus', safeLane, SPAWN_Z, 0.18));
+        this.distSinceHummus = 0;
+        this.nextHummusInterval = randomRange(200, 285);
+      } else if (activeCollectibles < 12) {
+        const roll = Math.random();
+        if (roll < 0.045 && phase >= 2 && canSpawnBoost) {
+          const powerKind = randomItem(['hover_hummus', 'giant_banana', 'super_magnet'] as const);
+          collectibles.push(this.makeCollectible(powerKind, safeLane, SPAWN_Z, 0.18));
+        } else if (roll < 0.34) {
+          const count = activeCollectibles >= 9 ? 2 : 3;
+          const startZ = SPAWN_Z - ((count - 1) * 2.8) / 2;
+          for (let i = 0; i < count; i++) {
+            collectibles.push(this.makeCollectible('banana', safeLane, startZ + i * 2.8, 0.14));
+          }
+        } else if (roll < 0.62) {
+          const count = activeCollectibles >= 9 ? 2 : 3;
+          const startZ = SPAWN_Z - ((count - 1) * 2.6) / 2;
+          for (let i = 0; i < count; i++) {
+            collectibles.push(this.makeCollectible('coin', safeLane, startZ + i * 2.6, 0.16));
+          }
+        } else if (roll < 0.80) {
+          collectibles.push(this.makeCollectible('eggplant', safeLane, SPAWN_Z, 0.18));
+        } else {
+          // Standalone parabolic aerial fish jump arc (unmistakably hovering above head height!)
+          if (activeCollectibles < 9) {
+            collectibles.push(this.makeCollectible('coin', safeLane, SPAWN_Z - 3.0, 1.0));
+            collectibles.push(this.makeCollectible('fish', safeLane, SPAWN_Z, 1.58));
+            collectibles.push(this.makeCollectible('coin', safeLane, SPAWN_Z + 3.0, 1.0));
+          } else {
+            collectibles.push(this.makeCollectible('fish', safeLane, SPAWN_Z, 1.58));
+          }
         }
-      } else if (roll < 0.84) {
-        // Juicy eggplant bonus flanked by coins
-        collectibles.push(this.makeCollectible('coin', safeLane, SPAWN_Z - 3.0, 0.18));
-        collectibles.push(this.makeCollectible('eggplant', safeLane, SPAWN_Z, 0.22));
-        collectibles.push(this.makeCollectible('coin', safeLane, SPAWN_Z + 3.0, 0.18));
-      } else {
-        // Elevated mid-air fish (reachable cleanly with the higher snappier jump!)
-        collectibles.push(this.makeCollectible('fish', safeLane, SPAWN_Z, 0.9));
       }
     }
 
-    // Proportional speed-scaled reaction gap (extra forgiving in Phase 1!)
-    const gapFactor = phase === 1 ? 1.04 : phase === 2 ? 0.84 : 0.72;
-    const minGap = phase === 1 ? 23 : 17;
-    const gapBase = Math.max(minGap, baseSpeed * gapFactor) + randomRange(0, phase === 1 ? 5.5 : 4.2);
-    const laneJumpPenalty = Math.abs(safeLane - this.lastSafeLane) === 2 ? baseSpeed * 0.2 : 0;
-    const totalGap = gapBase + laneJumpPenalty;
+    // Spacious breathing-room longitudinal cadence scaled proportionally to speed
+    const gapFactor = phase === 1 ? 1.28 : phase === 2 ? 1.12 : 1.02;
+    const minGap = phase === 1 ? 28 : phase === 2 ? 26 : 25;
+    const gapBase = Math.max(minGap, baseSpeed * gapFactor) + randomRange(2, 6);
+    const laneJumpPenalty = Math.abs(safeLane - this.lastSafeLane) === 2 ? baseSpeed * 0.22 : 0;
+    const totalGap = gapBase + laneJumpPenalty + extraGapZ;
 
-    // Bonus between rows during longer gaps
-    if (totalGap > 22 && Math.random() < 0.48) {
-      const midZ = SPAWN_Z + totalGap * 0.48;
-      const bonusRoll = Math.random();
-      if (bonusRoll < 0.38) {
-        collectibles.push(this.makeCollectible('coin', safeLane, midZ - 2.0, 0.2));
-        collectibles.push(this.makeCollectible('coin', safeLane, midZ + 2.0, 0.2));
-      } else if (bonusRoll < 0.72) {
-        collectibles.push(this.makeCollectible('eggplant', safeLane, midZ, 0.18));
+    // Optional single mid-gap bonus only when pier has plenty of breathing room
+    if (totalGap > 34 && activeCollectibles < 8 && Math.random() < 0.35) {
+      const midZ = SPAWN_Z + extraGapZ + (gapBase * 0.5);
+      if (Math.random() < 0.45) {
+        collectibles.push(this.makeCollectible('eggplant', nextSafeLane, midZ, 0.16));
       } else {
-        collectibles.push(this.makeCollectible('fish', safeLane, midZ, 0.9));
+        collectibles.push(this.makeCollectible('fish', nextSafeLane, midZ, 1.58));
       }
     }
 
-    this.lastSafeLane = safeLane;
+    this.lastSafeLane = nextSafeLane;
     this.nextObstacleDist = distance + totalGap;
   }
 
   private pickFairSafeLane(phase: DifficultyPhase): Lane {
     if (phase === 1) {
-      // Gentle adjacent steps during calm intro
       if (this.lastSafeLane === 0) return Math.random() < 0.5 ? 0 : Math.random() < 0.5 ? -1 : 1;
       return Math.random() < 0.5 ? 0 : this.lastSafeLane;
     }

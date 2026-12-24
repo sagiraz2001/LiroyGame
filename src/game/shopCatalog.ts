@@ -19,11 +19,43 @@ export type UpgradeId =
 export type UpgradeLevels = Partial<Record<UpgradeId, number>>;
 
 export type MusicTrackId =
-  | 'track_hummus_groove'
-  | 'track_hummus_king'
-  | 'track_psytrance'
-  | 'track_cyber_eggplant'
-  | 'track_disco_beans';
+  | 'leroy-theme'
+  | 'hummus-song'
+  | 'beans-song'
+  | 'fishing-song'
+  | 'banana-song';
+
+export const DEFAULT_TRACK_ID: MusicTrackId = 'leroy-theme';
+
+export const LEGACY_TRACK_MAP: Record<string, MusicTrackId> = {
+  'leroy-theme': 'leroy-theme',
+  track_hummus_groove: 'leroy-theme',
+  track_hummus_king: 'leroy-theme',
+  'hummus-song': 'hummus-song',
+  track_psytrance: 'hummus-song',
+  'beans-song': 'beans-song',
+  track_disco_beans: 'beans-song',
+  'fishing-song': 'fishing-song',
+  track_fishermen_reggae: 'fishing-song',
+  'banana-song': 'banana-song',
+  track_cyber_eggplant: 'banana-song',
+};
+
+export function isMusicTrackId(id: string): id is MusicTrackId {
+  return (
+    id === 'leroy-theme' ||
+    id === 'hummus-song' ||
+    id === 'beans-song' ||
+    id === 'fishing-song' ||
+    id === 'banana-song'
+  );
+}
+
+export function migrateTrackId(id: string | undefined): MusicTrackId | null {
+  if (!id) return null;
+  if (isMusicTrackId(id)) return id;
+  return LEGACY_TRACK_MAP[id] ?? null;
+}
 
 export interface ShopItem {
   id: string;
@@ -38,6 +70,7 @@ export interface ShopItem {
   bpm?: number;
   genreTag?: string;
   customMp3File?: string;
+  lyricLines?: readonly string[];
 }
 
 export interface UpgradeDef {
@@ -271,71 +304,108 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     accentColor: '#f59e0b',
   },
 
-  // Music Tracks
+  // Music Tracks (5 canonical songs with synced funny Hebrew lines)
   {
-    id: 'track_hummus_groove',
+    id: 'leroy-theme',
     category: 'music',
     slot: 'music',
-    name: 'חומוס, בננות, חציל ושעועית',
-    description: 'גרוב שמח וקליט עם בס מקפיץ ומלודיה קיצית (מתגבר עם המהירות!)',
+    name: 'לירוי הרמן – ההמנון הרשמי',
+    description: 'ההמנון הרשמי של מלך החומוס והחציל, דייג המזח ואוכל הבננה בביס אחד!',
     price: 0,
     isDefaultFree: true,
-    bpm: 124,
-    genreTag: 'גרוב ראשי',
-    badgeEmoji: '🎶',
-    accentColor: '#22d3ee',
-  },
-  {
-    id: 'track_hummus_king',
-    category: 'music',
-    slot: 'music',
-    name: 'לירוי – מלך החומוס',
-    description: 'קצב EDM / Electro House פאנצ׳י עם סאב וסינת׳ בהיר',
-    price: 140,
     bpm: 128,
-    genreTag: 'EDM / Electro',
-    customMp3File: 'leroy-hummus-king.mp3',
-    badgeEmoji: '⚡',
-    accentColor: '#facc15',
+    genreTag: 'Israeli EDM · 128 BPM',
+    customMp3File: 'leroy-theme.mp3',
+    badgeEmoji: '👑',
+    accentColor: '#22d3ee',
+    lyricLines: [
+      'לירוי הרמן רץ על המזח – מלך החומוס והדגים!',
+      'בננה בביס אחד, חציל בצד – אף אחד לא עוצר אותו!',
+      'איש החומוס והחציל זורק חכה ותופס שיאים!',
+      'זרוק חכה, תנגב צלחת – לירוי בשיא!',
+    ],
   },
   {
-    id: 'track_psytrance',
+    id: 'hummus-song',
     category: 'music',
     slot: 'music',
     name: 'טראנס החומוס',
-    description: 'בס מתגלגל ב-138 BPM וארפג׳יו אסיד מחשמל',
-    price: 170,
+    description: 'סגידה לחומוס – טחינה, שמן זית וניגוב בסיבוב על 138 BPM!',
+    price: 150,
     bpm: 138,
-    genreTag: '138 BPM Psytrance',
-    customMp3File: 'leroy-psytrance.mp3',
-    badgeEmoji: '🌀',
-    accentColor: '#a855f7',
+    genreTag: 'Psytrance · 138 BPM',
+    customMp3File: 'hummus-song.mp3',
+    badgeEmoji: '🥣',
+    accentColor: '#facc15',
+    lyricLines: [
+      'ניגוב בסיבוב, טחינה מעל – טראנס החומוס נכנס לפעולה!',
+      'שמן זית, פפריקה וחומוס חם – שיא חדש בדרך!',
+      'פיתה טרייה, בס מתגלגל – מי צריך בלמים?!',
+      'עוד כף חומוס, דרבוקה ברקע – המזח רוקד!',
+    ],
   },
   {
-    id: 'track_cyber_eggplant',
+    id: 'beans-song',
     category: 'music',
     slot: 'music',
-    name: 'סייבר חציל',
-    description: 'סינת׳ווייב רטרו-עתידני עם בס אנלוגי והד ניאון',
-    price: 220,
-    bpm: 118,
-    genreTag: 'Synthwave',
-    badgeEmoji: '🌆',
-    accentColor: '#ec4899',
-  },
-  {
-    id: 'track_disco_beans',
-    category: 'music',
-    slot: 'music',
-    name: 'דיסקו שעועית',
-    description: 'אוקטבות פאנקיות, קלאפ דיסקו ואקורדים חמים',
-    price: 260,
-    bpm: 122,
-    genreTag: 'Funky Groove',
-    badgeEmoji: '🪩',
+    name: 'טורבו שעועית',
+    description: 'גרוב דיסקו וסלאפ-בס פאנקי עם כוח השעועית ובוסט הטורבו!',
+    price: 200,
+    bpm: 124,
+    genreTag: 'Funky Disco · 124 BPM',
+    customMp3File: 'beans-song.mp3',
+    badgeEmoji: '🥫',
     accentColor: '#f97316',
+    lyricLines: [
+      'שעועית בטורבו – המנוע של המזח!',
+      'קצב שעועית, רגליים באוויר – תזהרו מהבוסט!',
+      'פחית אחת, שתיים, שלוש – טיל סילון למסלול!',
+      'סלאפ-בס פאנקי, בועות מאחור – טסים לשיא!',
+    ],
+  },
+  {
+    id: 'fishing-song',
+    category: 'music',
+    slot: 'music',
+    name: 'רגאיי הדייגים',
+    description: 'רגאיי חופים שמשי עם סקאנק, סטיל-דראם ותפיסת דגים מוזהבים!',
+    price: 250,
+    bpm: 110,
+    genreTag: 'Coastal Reggae · 110 BPM',
+    customMp3File: 'fishing-song.mp3',
+    badgeEmoji: '🎣',
+    accentColor: '#10b981',
+    lyricLines: [
+      'חכה ביד, ים כחול – הדג המוזהב כבר בדרך!',
+      'הדייג הכי מהיר באשדוד ובמזח!',
+      'קופצים לגובה, תופסים באוויר – איזה שואו של דיג!',
+      'בריזה של ים, גרוב רגאיי חם – לירוי על הגל!',
+    ],
+  },
+  {
+    id: 'banana-song',
+    category: 'music',
+    slot: 'music',
+    name: 'בננה בביס אחד',
+    description: 'אלקטרו טרופי קופצני למהלך האגדי של לירוי – בננה שלמה בביס אחד!',
+    price: 300,
+    bpm: 132,
+    genreTag: 'Tropical Electro · 132 BPM',
+    customMp3File: 'banana-song.mp3',
+    badgeEmoji: '🍌',
+    accentColor: '#eab308',
+    lyricLines: [
+      'בננה צהובה – נעלמת בביס אחד!',
+      'קליפה מאחור, מטבעות מקדימה – טסים קדימה!',
+      'ערימת בננות על המזח – לירוי במצב רעב!',
+      'ביס אחד, x3 מטבעות – אי אפשר להפסיק!',
+    ],
   },
 ] as const;
+
+export const MUSIC_TRACK_ITEMS: readonly ShopItem[] = SHOP_ITEMS.filter(
+  (item) => item.category === 'music'
+);
 
 export const UPGRADE_DEFS: readonly UpgradeDef[] = [
   {
@@ -380,7 +450,7 @@ export const UPGRADE_DEFS: readonly UpgradeDef[] = [
     maxLevel: 5,
     basePrice: 95,
     priceStep: 80,
-    effectPerLevelLabel: (lvl) => (lvl === 0 ? '4.5 שניות' : `${(4.5 + lvl * 0.7).toFixed(1)} שניות`),
+    effectPerLevelLabel: (lvl) => (lvl === 0 ? '3.0 שניות' : `${(3.0 + lvl * 0.25).toFixed(2)} שניות`),
   },
 ] as const;
 

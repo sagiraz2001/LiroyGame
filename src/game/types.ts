@@ -1,10 +1,16 @@
+import { AudioDiagnostics } from './audio';
 import { EquippedGear, MusicTrackId, UpgradeLevels } from './shopCatalog';
 
 export type Lane = -1 | 0 | 1;
 
 export type CollectibleKind = 'hummus' | 'banana' | 'eggplant' | 'beans' | 'fish';
 
-export type RunCollectibleKind = CollectibleKind | 'coin';
+export type RunCollectibleKind =
+  | CollectibleKind
+  | 'coin'
+  | 'hover_hummus'
+  | 'giant_banana'
+  | 'super_magnet';
 
 export const COLLECTIBLE_ORDER: readonly CollectibleKind[] = [
   'hummus',
@@ -14,11 +20,11 @@ export const COLLECTIBLE_ORDER: readonly CollectibleKind[] = [
   'fish',
 ] as const;
 
-export type ObstacleKind = 'low' | 'high' | 'full';
+export type ObstacleKind = 'low' | 'high' | 'full' | 'ramp';
 
 export type ObstacleVariant = 0 | 1 | 2;
 
-export type GamePhase = 'start' | 'playing' | 'paused' | 'gameover';
+export type GamePhase = 'start' | 'playing' | 'paused' | 'revive' | 'gameover';
 
 export type InputAction = 'left' | 'right' | 'jump' | 'slide';
 
@@ -52,6 +58,10 @@ export interface PlayerState {
   turboCharge: number; // 0..3
   turboTimer: number; // seconds left when active
   turboDuration: number;
+  hoverBoardTimer: number; // 5s Hover-Hummus Board
+  giantBananaTimer: number; // 4s Giant Golden Banana x3 coins
+  magnetTimer: number; // 7s Super Magnet
+  rimFlashTimer: number; // Near-miss white-cyan rim flash
   crashProgress: number;
 }
 
@@ -166,9 +176,26 @@ export interface HudSnapshot {
   feverProgress: number; // 0..1
   feverActive: boolean;
   feverRemainingRatio: number;
+  goldenRushActive: boolean;
+  goldenRushRemainingRatio: number;
+  hoverRemainingRatio: number;
+  giantBananaRemainingRatio: number;
+  magnetRemainingRatio: number;
+  tutorialPrompt: string | null;
+  rivalName: string | null;
+  rivalRemainingMeters: number | null;
+  beatPulse: number; // 0..1
+  reviveTimeLeft: number; // seconds left during 'revive' phase
   muted: boolean;
   musicMuted: boolean;
   activeTrack: MusicTrackId;
+  currentLyric: string | null;
+  boostExpiring: boolean;
+  boostCooldownActive: boolean;
+  eventBanner: string | null;
+  scoreDeltaPopup: number;
+  coinDeltaPopup: number;
+  floatingTextCount?: number;
   stats: RunStats;
 }
 
@@ -252,6 +279,11 @@ export interface DailyMissionsState {
   missions: DailyMission[];
 }
 
+export interface DailyStreakState {
+  lastClaimDate: string; // YYYY-MM-DD local date
+  streakDay: number; // 1..7
+}
+
 export interface PlayerProfile {
   uid: string;
   isGuest: boolean;
@@ -269,6 +301,16 @@ export interface PlayerProfile {
   equipped: EquippedGear;
   upgrades: UpgradeLevels;
   dailyMissions?: DailyMissionsState;
+  dailyStreak?: DailyStreakState;
+  pendingFreeShield?: boolean;
+  musicShuffle?: boolean;
+  ownedTracks: MusicTrackId[];
+  selectedTrack: MusicTrackId;
+  shuffleTracks: boolean;
+  showLyricsTicker: boolean;
+  pendingChests?: number;
+  runsCompleted?: number;
+  reviveTokens?: number;
   totalHummus?: number;
   totalFish?: number;
   unlockedAchievements?: string[];
@@ -303,6 +345,7 @@ export interface LiroyDebugHandle {
   equipped: EquippedGear;
   upgrades: UpgradeLevels;
   musicMuted: boolean;
+  audio: AudioDiagnostics;
   player: {
     targetLane: Lane;
     laneX: number;
