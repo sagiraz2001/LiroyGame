@@ -4,13 +4,20 @@ import { createPlaceholderAssets, GameAssets, loadGameAssets } from './game/asse
 import { SoundEngine } from './game/audio';
 import { GameEngine } from './game/engine';
 import { DEFAULT_TRACK_ID, MusicTrackId, UpgradeId } from './game/shopCatalog';
-import { HudSnapshot, InputAction, PlayerProfile, RunStats } from './game/types';
-import { ACHIEVEMENTS } from './services/achievementsService';
+import { CameraZoomMode, DuelTarget, HudSnapshot, InputAction, PlayerProfile, RunStats } from './game/types';
+import { ACHIEVEMENTS, hasClaimableAchievement, TIER_REWARDS } from './services/achievementsService';
 import { canClaimDailyReward } from './services/dailyRewardService';
 import { hasClaimableMission } from './services/missionsService';
 import {
+  loadCameraZoom,
+  saveCameraZoom,
+  toggleOrientationMode,
+} from './services/orientationService';
+import {
+  claimAchievement,
   claimDailyMission,
   claimDailyStreakReward,
+  claimWeeklyMission,
   consumePendingFreeShield,
   grantDebugCoins,
   loadLocalProfile,
@@ -22,7 +29,9 @@ import {
   signOutUser,
   spendReviveCoins,
   subscribeAuthState,
+  syncProfileToFirestore,
   toggleEquipItem,
+  toggleGhostRival,
   toggleLyricsTicker,
   toggleMusicShuffle,
   useReviveToken,
@@ -41,7 +50,7 @@ import { StartScreen } from './components/StartScreen';
 
 type ActiveModal = 'none' | 'shop' | 'friends' | 'missions' | 'daily' | 'chest' | 'profile';
 
-const REVIVE_COST = 50;
+const REVIVE_COST = 75;
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -52,6 +61,7 @@ const PWA_DISMISS_KEY = 'liroy_pwa_hint_dismissed_v1';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'start',
+  mode: 'normal',
   score: 0,
   distance: 0,
   highScore: 0,
@@ -75,9 +85,12 @@ const INITIAL_HUD: HudSnapshot = {
   hoverRemainingRatio: 0,
   giantBananaRemainingRatio: 0,
   magnetRemainingRatio: 0,
+  seagullActive: false,
+  seagullWarningLane: null,
   tutorialPrompt: null,
   rivalName: null,
   rivalRemainingMeters: null,
+  duelTargetScore: null,
   beatPulse: 0,
   reviveTimeLeft: 0,
   muted: false,
@@ -101,11 +114,12 @@ const INITIAL_HUD: HudSnapshot = {
     maxCombo: 0,
     obstaclesSmashed: 0,
     obstaclesJumped: 0,
+    nearMisses: 0,
+    feverCount: 0,
+    seagullsSurvived: 0,
     counts: { hummus: 0, banana: 0, eggplant: 0, beans: 0, fish: 0 },
   },
 };
-
-const SWIPE_THRESHOLD = 20;
 
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -137,6 +151,24 @@ export function App() {
 
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [resumeCountdown, setResumeCountdown] = useState<number | null>(null);
+  const [cameraZoom, setCameraZoom] = useState<CameraZoomMode>(() => loadCameraZoom());
+  const cameraZoomRef = useRef<CameraZoomMode>(cameraZoom);
+  cameraZoomRef.current = cameraZoom;
+
+  const [viewport, setViewport] = useState(() => {
+    const w = typeof window !== 'undefined' ? window.innerWidth : 390;
+    const h = typeof window !== 'undefined' ? window.innerHeight : 844;
+    const isLandscape = w > h * 1.05;
+    return {
+      width: w,
+      height: h,
+      isLandscape,
+      isCompactPhone: !isLandscape && (w <= 385 || h <= 700),
+    };
+  });
+  const [orientationHint, setOrientationHint] = useState<string | null>(null);
+  const orientationTimerRef = useRef<number | null>(null);
+
   const [achievementToast, setAchievementToast] = useState<{
     icon: string;
     title: string;
@@ -175,7 +207,11 @@ export function App() {
     );
     if (newly.length === 0) return;
     const first = newly[0];
-    setAchievementToast({ icon: first.icon, title: first.title, reward: first.rewardCoins });
+    setAchievementToast({
+      icon: '🏆',
+      title: `${first.title} (${TIER_REWARDS[1].label})`,
+      reward: TIER_REWARDS[1].coins,
+    });
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
@@ -184,6 +220,10 @@ export function App() {
       toastTimerRef.current = null;
     }, 3600);
   };
+
+  const [isOffline, setIsOffline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
 
   // Continuous synchronous WebAudio unlock on every user gesture (recovers iOS Safari suspended & interrupted states)
   useEffect(() => {
@@ -194,6 +234,16 @@ export function App() {
     window.addEventListener('touchstart', unlockOnGesture, { passive: true });
     window.addEventListener('click', unlockOnGesture, { passive: true });
     window.addEventListener('keydown', unlockOnGesture, { passive: true });
+
+    const onOnline = () => {
+      setIsOffline(false);
+      void syncProfileToFirestore(profileRef.current);
+    };
+    const onOffline = () => {
+      setIsOffline(true);
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -206,6 +256,8 @@ export function App() {
       window.removeEventListener('touchstart', unlockOnGesture);
       window.removeEventListener('click', unlockOnGesture);
       window.removeEventListener('keydown', unlockOnGesture);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       if (countdownTimerRef.current !== null) window.clearInterval(countdownTimerRef.current);
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -272,6 +324,7 @@ export function App() {
   // Keep engine synced whenever profile changes (shop purchase/equip, username, coins)
   useEffect(() => {
     syncEngineFromProfile(profile);
+    engineRef.current?.setShowGhost(profile.showGhost !== false);
   }, [profile]);
 
   useEffect(() => {
@@ -301,6 +354,7 @@ export function App() {
       },
     });
     engineRef.current = engine;
+    engine.setCameraZoom(cameraZoomRef.current);
     syncEngineFromProfile(profileRef.current);
     engine.startLoop();
 
@@ -311,9 +365,36 @@ export function App() {
       setAssets(loadedAssets);
     });
 
-    const onResize = () => engine.handleResize();
+    let resizeTimerA: number | null = null;
+    let resizeTimerB: number | null = null;
+    const syncViewportAndCanvas = () => {
+      const w = window.visualViewport?.width ?? window.innerWidth;
+      const h = window.visualViewport?.height ?? window.innerHeight;
+      const isLandscape = w > h * 1.05;
+      setViewport((prev) => {
+        if (prev.isLandscape !== isLandscape) {
+          setOrientationHint(null);
+        }
+        return {
+          width: w,
+          height: h,
+          isLandscape,
+          isCompactPhone: !isLandscape && (w <= 385 || h <= 700),
+        };
+      });
+      engine.handleResize();
+    };
+
+    const onResize = () => {
+      syncViewportAndCanvas();
+      if (resizeTimerA !== null) window.clearTimeout(resizeTimerA);
+      if (resizeTimerB !== null) window.clearTimeout(resizeTimerB);
+      resizeTimerA = window.setTimeout(syncViewportAndCanvas, 120);
+      resizeTimerB = window.setTimeout(syncViewportAndCanvas, 300);
+    };
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
 
     const onVisibility = () => {
       if (document.hidden) {
@@ -369,7 +450,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown, { passive: false });
 
-    // Responsive Touch Swipe Controls (iOS Safari + Android Chrome)
+    // Responsive Touch Swipe Controls (iOS Safari + Android Chrome, Portrait + Landscape calibrated)
     let startX = 0;
     let startY = 0;
     let startTime = 0;
@@ -382,7 +463,9 @@ export function App() {
       const dy = curY - startY;
       const absX = Math.abs(dx);
       const absY = Math.abs(dy);
-      const threshold = isEnd ? 16 : SWIPE_THRESHOLD;
+      const minDim = Math.min(window.innerWidth, window.innerHeight);
+      const dynamicThresh = Math.max(15, Math.min(24, Math.round(minDim * 0.045)));
+      const threshold = isEnd ? Math.min(16, dynamicThresh) : dynamicThresh;
 
       if (absX < threshold && absY < threshold) return;
 
@@ -456,8 +539,12 @@ export function App() {
 
     return () => {
       cancelled = true;
+      if (resizeTimerA !== null) window.clearTimeout(resizeTimerA);
+      if (resizeTimerB !== null) window.clearTimeout(resizeTimerB);
+      if (orientationTimerRef.current !== null) window.clearTimeout(orientationTimerRef.current);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('keydown', onKeyDown);
       canvas.removeEventListener('touchstart', onTouchStart);
@@ -490,7 +577,25 @@ export function App() {
     if (hadFreeShield) {
       setProfile(consumePendingFreeShield(profileRef.current));
     }
-    engineRef.current?.startGame(hadFreeShield, false);
+    engineRef.current?.startGame(hadFreeShield, false, { mode: 'normal' });
+  };
+
+  const handleStartDailyChallenge = () => {
+    clearResumeCountdown();
+    soundRef.current?.stopPreview();
+    setPreviewingTrackId(null);
+    setActiveModal('none');
+    soundRef.current?.unlock();
+    engineRef.current?.startGame(false, false, { mode: 'daily_challenge' });
+  };
+
+  const handleStartDuel = (target: DuelTarget) => {
+    clearResumeCountdown();
+    soundRef.current?.stopPreview();
+    setPreviewingTrackId(null);
+    setActiveModal('none');
+    soundRef.current?.unlock();
+    engineRef.current?.startGame(false, false, { mode: 'duel', duelTarget: target });
   };
 
   const handleReplayTutorial = () => {
@@ -706,11 +811,61 @@ export function App() {
     return res.reward;
   };
 
-  const claimableMissions = hasClaimableMission(profile.dailyMissions);
+  const handleClaimWeeklyMission = (missionId: string) => {
+    const res = claimWeeklyMission(profileRef.current, missionId);
+    if (res.reward > 0 || res.xpReward > 0) {
+      soundRef.current?.unlock();
+      soundRef.current?.playBuy();
+      setProfile(res.profile);
+    }
+  };
+
+  const handleClaimAchievement = (achievementId: string) => {
+    const res = claimAchievement(profileRef.current, achievementId);
+    if (res.coins > 0 || res.xp > 0) {
+      soundRef.current?.unlock();
+      soundRef.current?.playBuy();
+      setProfile(res.profile);
+    }
+  };
+
+  const handleToggleGhost = () => {
+    const next = toggleGhostRival(profileRef.current);
+    setProfile(next);
+  };
+
+  const handleToggleCameraZoom = () => {
+    const next: CameraZoomMode = cameraZoom === 'compact' ? 'normal' : 'compact';
+    setCameraZoom(next);
+    saveCameraZoom(next);
+    engineRef.current?.setCameraZoom(next);
+  };
+
+  const handleToggleOrientation = async () => {
+    const res = await toggleOrientationMode(viewport.isLandscape);
+    if (!res.ok && res.fallbackHint) {
+      setOrientationHint(res.fallbackHint);
+      if (orientationTimerRef.current !== null) {
+        window.clearTimeout(orientationTimerRef.current);
+      }
+      orientationTimerRef.current = window.setTimeout(() => {
+        setOrientationHint(null);
+        orientationTimerRef.current = null;
+      }, 4500);
+    }
+  };
+
+  const claimableMissions =
+    hasClaimableMission(profile.dailyMissions, profile.weeklyMissions) ||
+    hasClaimableAchievement(profile);
   const claimableDaily = canClaimDailyReward(profile);
 
   return (
-    <main className="app-shell">
+    <main
+      className="app-shell"
+      data-orientation={viewport.isLandscape ? 'landscape' : 'portrait'}
+      data-compact-phone={viewport.isCompactPhone ? 'true' : 'false'}
+    >
       <canvas
         ref={canvasRef}
         className="game-canvas"
@@ -718,12 +873,23 @@ export function App() {
         aria-label="לוח המשחק לירוי ראן"
       />
 
+      {orientationHint && (
+        <div
+          className="orientation-toast"
+          id="orientation-toast"
+          role="status"
+          onClick={() => setOrientationHint(null)}
+        >
+          <span>{orientationHint}</span>
+        </div>
+      )}
+
       {achievementToast && (
         <div className="achievement-toast" id="achievement-toast" role="status">
           <span className="achievement-toast-icon">{achievementToast.icon}</span>
           <div className="achievement-toast-text">
             <strong>הישג נפתח: {achievementToast.title}!</strong>
-            <span>בונוס +{achievementToast.reward} מטבעות 🪙</span>
+            <span>בונוס +{achievementToast.reward} מטבעות</span>
           </div>
         </div>
       )}
@@ -734,6 +900,8 @@ export function App() {
           profile={profile}
           muted={hud.muted}
           musicMuted={hud.musicMuted}
+          isLandscape={viewport.isLandscape}
+          isOffline={isOffline}
           hasClaimableMissions={claimableMissions}
           canClaimDaily={claimableDaily}
           pendingChests={profile.pendingChests ?? 0}
@@ -742,7 +910,9 @@ export function App() {
           onTriggerInstall={() => void handleTriggerInstall()}
           onDismissInstallHint={handleDismissInstallHint}
           onStart={handleStart}
+          onStartDailyChallenge={handleStartDailyChallenge}
           onReplayTutorial={handleReplayTutorial}
+          onToggleOrientation={() => void handleToggleOrientation()}
           onOpenShop={() => setActiveModal('shop')}
           onOpenFriends={() => setActiveModal('friends')}
           onOpenMissions={() => setActiveModal('missions')}
@@ -763,6 +933,7 @@ export function App() {
           hud={hud}
           coinDataUrl={assets.coinDataUrl}
           showLyricsTicker={profile.showLyricsTicker}
+          isLandscape={viewport.isLandscape}
           onPause={handlePause}
           onToggleMute={handleToggleMute}
           onToggleMusicMute={handleToggleMusicMute}
@@ -777,9 +948,15 @@ export function App() {
           ownedTracks={profile.ownedTracks}
           musicShuffle={profile.shuffleTracks}
           showLyricsTicker={profile.showLyricsTicker}
+          cameraZoom={cameraZoom}
+          isLandscape={viewport.isLandscape}
+          showGhost={profile.showGhost !== false}
           onSelectTrack={handleSelectTrackMidRun}
           onToggleShuffle={handleToggleShuffle}
           onToggleLyricsTicker={handleToggleLyricsTicker}
+          onToggleCameraZoom={handleToggleCameraZoom}
+          onToggleOrientation={() => void handleToggleOrientation()}
+          onToggleGhost={handleToggleGhost}
           onResume={handleResumeWithCountdown}
           onRestart={handleStart}
           onToggleMute={handleToggleMute}
@@ -865,8 +1042,9 @@ export function App() {
       {activeModal === 'missions' && (
         <MissionsModal
           profile={profile}
-          coinDataUrl={assets.coinDataUrl}
           onClaimMission={handleClaimMission}
+          onClaimWeeklyMission={handleClaimWeeklyMission}
+          onClaimAchievement={handleClaimAchievement}
           onClose={() => setActiveModal('none')}
         />
       )}
@@ -874,8 +1052,9 @@ export function App() {
       {activeModal === 'friends' && (
         <FriendsModal
           profile={profile}
-          onProfileChange={setProfile}
-          onGoogleSignIn={handleGoogleSignIn}
+          onProfileUpdated={setProfile}
+          onStartDuel={handleStartDuel}
+          onStartDailyChallenge={handleStartDailyChallenge}
           onClose={() => setActiveModal('none')}
         />
       )}
@@ -884,8 +1063,8 @@ export function App() {
         <ProfileModal
           profile={profile}
           authNotice={authNotice}
-          onProfileChange={setProfile}
-          onGoogleSignIn={handleGoogleSignIn}
+          onProfileUpdated={setProfile}
+          onSignInGoogle={handleGoogleSignIn}
           onSignOut={handleSignOut}
           onClose={() => setActiveModal('none')}
         />

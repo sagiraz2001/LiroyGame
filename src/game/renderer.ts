@@ -2,6 +2,7 @@ import { drawAnimatedLeroy } from './animation';
 import { GameAssets } from './assets';
 import { EquippedGear } from './shopCatalog';
 import {
+  CameraZoomMode,
   CloudEntity,
   CollectibleEntity,
   FloatingText,
@@ -16,12 +17,16 @@ import {
 export interface Projection {
   width: number;
   height: number;
+  isLandscape: boolean;
+  viewportScale: number;
+  cameraZoom: CameraZoomMode;
   centerX: number;
   yHorizon: number;
   yPlayer: number;
   focal: number;
   zMax: number;
   trackWidthBottom: number;
+  worldHeightUnit: number;
 }
 
 export interface ProjectedPoint {
@@ -36,19 +41,47 @@ export function computeProjection(
   width: number,
   height: number,
   turboZoom = 0,
-  cameraLift = 0
+  cameraLift = 0,
+  cameraZoom: CameraZoomMode = 'compact'
 ): Projection {
-  const isPortrait = width < 540 || height > width * 1.1;
-  const trackWidthBottom = (isPortrait ? width * 0.92 : Math.min(width * 0.62, height * 0.72)) * (1 + turboZoom * 0.08);
+  const isLandscape = width > height * 1.05;
+  const zoomFactor = cameraZoom === 'normal' ? 1.13 : 1.0;
+
+  let yHorizon: number;
+  let yPlayer: number;
+  let trackWidthBottom: number;
+  let focal: number;
+
+  if (isLandscape) {
+    yHorizon = height * (0.205 - turboZoom * 0.018 + cameraLift * 0.012);
+    yPlayer = height * (0.89 + cameraLift * 0.01);
+    trackWidthBottom = Math.min(width * 0.44, height * 0.82) * zoomFactor * (1 + turboZoom * 0.06);
+    focal = 25.0 - turboZoom * 2.5;
+  } else {
+    const isCompactPhone = width <= 385 || height <= 700;
+    yHorizon = height * ((isCompactPhone ? 0.225 : 0.24) - turboZoom * 0.02 + cameraLift * 0.012);
+    yPlayer = height * ((isCompactPhone ? 0.885 : 0.87) + cameraLift * 0.01);
+    trackWidthBottom = Math.min(width * 0.80, height * 0.44) * zoomFactor * (1 + turboZoom * 0.06);
+    focal = 26.5 - turboZoom * 2.5;
+  }
+
+  const viewportScale = Math.max(0.56, Math.min(1.38, trackWidthBottom / 390));
+  const pierSpanY = Math.max(120, yPlayer - yHorizon);
+  const worldHeightUnit = Math.min(trackWidthBottom * 0.31, pierSpanY * 0.36);
+
   return {
     width,
     height,
+    isLandscape,
+    viewportScale,
+    cameraZoom,
     centerX: width * 0.5,
-    yHorizon: height * (0.30 - turboZoom * 0.025 + cameraLift * 0.015),
-    yPlayer: height * (0.835 + cameraLift * 0.012),
-    focal: 22 - turboZoom * 3.0,
+    yHorizon,
+    yPlayer,
+    focal,
     zMax: 112,
     trackWidthBottom,
+    worldHeightUnit,
   };
 }
 
@@ -69,7 +102,7 @@ export function project(
   const y =
     proj.yHorizon +
     (proj.yPlayer - proj.yHorizon) * t -
-    yWorld * (proj.trackWidthBottom * 0.34) * scale;
+    yWorld * proj.worldHeightUnit * scale;
   return { x, y, scale, t, laneWidth };
 }
 
@@ -78,6 +111,7 @@ export interface RenderState {
   distance: number;
   width: number;
   height: number;
+  cameraZoom?: CameraZoomMode;
   shakeX: number;
   shakeY: number;
   turboZoom: number;
@@ -88,6 +122,19 @@ export interface RenderState {
   beatPulse?: number;
   recordGateZ?: number | null;
   recordGateLabel?: string;
+  seagullAttack?: {
+    lane: number;
+    z: number;
+    phase: 'warning' | 'swoop';
+    warningRatio: number;
+  } | null;
+  ghostRival?: {
+    laneX: number;
+    z: number;
+    y: number;
+    isSliding: boolean;
+    label: string;
+  } | null;
   player: PlayerState;
   equippedGear: EquippedGear;
   obstacles: ObstacleEntity[];
@@ -226,7 +273,7 @@ export function renderGame(
 ): void {
   const { width, height, time, distance, player, turboZoom, speedRatio, feverActive } = state;
   const cameraLift = Math.min(1, player.y * 0.45);
-  const proj = computeProjection(width, height, turboZoom, cameraLift);
+  const proj = computeProjection(width, height, turboZoom, cameraLift, state.cameraZoom ?? 'compact');
   const env = computeEnvTheme(distance, state.isTitleDemo);
 
   const pierSway = state.isTitleDemo ? Math.sin(time * 1.4) * 1.5 : Math.sin(time * 2.3) * (1.2 + turboZoom * 1.6);
@@ -296,12 +343,29 @@ export function renderGame(
     });
   }
 
+  if (state.ghostRival && state.ghostRival.z > -4 && state.ghostRival.z < proj.zMax) {
+    const ghost = state.ghostRival;
+    drawList.push({
+      z: ghost.z,
+      draw: () => drawGhostRival(ctx, proj, assets, ghost, time),
+    });
+  }
+
+  if (state.seagullAttack) {
+    const attack = state.seagullAttack;
+    drawList.push({
+      z: Math.max(0.1, attack.z),
+      draw: () => drawSeagullAttack(ctx, proj, attack, time),
+    });
+  }
+
   drawList.push({
     z: 0,
     draw: () => {
       const ground = project(proj, player.laneX, 0, 0);
       const foot = project(proj, player.laneX, 0, player.y);
-      const baseHeight = proj.trackWidthBottom * 0.45 * ground.scale;
+      const baseHeight =
+        Math.min(proj.trackWidthBottom * 0.41, (proj.yPlayer - proj.yHorizon) * 0.32) * ground.scale;
       drawAnimatedLeroy(
         ctx,
         assets,
@@ -311,7 +375,7 @@ export function renderGame(
         ground.y,
         foot.y,
         baseHeight,
-        ground.scale,
+        ground.scale * proj.viewportScale,
         time,
         state.isTitleDemo
       );
@@ -380,151 +444,238 @@ function drawSkyAndHorizon(
   state: RenderState,
   env: EnvTheme
 ): void {
-  const { width, yHorizon } = proj;
+  const { width, yHorizon, isLandscape } = proj;
   const { time } = state;
 
   const skyGrad = ctx.createLinearGradient(0, 0, 0, yHorizon + 14);
   skyGrad.addColorStop(0, env.skyTop);
-  skyGrad.addColorStop(0.55, env.skyMid);
-  skyGrad.addColorStop(0.88, env.skyLow);
+  skyGrad.addColorStop(0.52, env.skyMid);
+  skyGrad.addColorStop(0.86, env.skyLow);
   skyGrad.addColorStop(1, env.skyHorizon);
   ctx.fillStyle = skyGrad;
   ctx.fillRect(-30, -30, width + 60, yHorizon + 56);
 
-  // Twinkling stars in Neon Night phase
-  if (env.nightFactor > 0.08) {
+  // Subtle aurora / atmospheric ribbon at night
+  if (env.nightFactor > 0.12) {
     ctx.save();
+    const aurora = ctx.createLinearGradient(0, yHorizon * 0.18, width, yHorizon * 0.72);
+    aurora.addColorStop(0, 'rgba(0, 212, 255, 0)');
+    aurora.addColorStop(0.35, `rgba(0, 212, 255, ${(env.nightFactor * 0.14).toFixed(2)})`);
+    aurora.addColorStop(0.68, `rgba(255, 184, 0, ${(env.nightFactor * 0.08).toFixed(2)})`);
+    aurora.addColorStop(1, 'rgba(0, 212, 255, 0)');
+    ctx.fillStyle = aurora;
+    ctx.beginPath();
+    ctx.moveTo(0, yHorizon * 0.55);
+    ctx.quadraticCurveTo(width * 0.35, yHorizon * (0.2 + Math.sin(time * 0.4) * 0.06), width * 0.7, yHorizon * 0.42);
+    ctx.lineTo(width, yHorizon * 0.28);
+    ctx.lineTo(width, yHorizon * 0.75);
+    ctx.lineTo(0, yHorizon * 0.78);
+    ctx.closePath();
+    ctx.fill();
+
     for (let i = 0; i < 24; i++) {
       const sx = ((i * 97 + 31) % 100) * 0.01 * width;
-      const sy = ((i * 53 + 11) % 85) * 0.01 * yHorizon;
-      const twinkle = 0.35 + Math.abs(Math.sin(time * 2.4 + i * 1.7)) * 0.65;
+      const sy = ((i * 53 + 11) % 80) * 0.01 * yHorizon;
+      const twinkle = 0.3 + Math.abs(Math.sin(time * 2.2 + i * 1.7)) * 0.7;
       ctx.fillStyle = `rgba(224, 242, 254, ${(env.nightFactor * twinkle).toFixed(2)})`;
       ctx.beginPath();
-      ctx.arc(sx, sy, i % 3 === 0 ? 2.1 : 1.3, 0, Math.PI * 2);
+      ctx.arc(sx, sy, i % 3 === 0 ? 1.9 : 1.2, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
   }
 
-  const sunX = width * 0.22;
+  const sunX = width * (isLandscape ? 0.18 : 0.22);
   const sunY = yHorizon * env.sunYFactor;
-  const sunR = Math.min(width, proj.height) * 0.085;
+  const sunR = Math.min(width, proj.height) * 0.08;
 
+  // Volumetric sun rays (morning / golden hour)
   if (env.nightFactor < 0.75) {
     ctx.save();
-    ctx.globalAlpha = 1 - env.nightFactor;
+    ctx.globalAlpha = (1 - env.nightFactor) * 0.85;
     ctx.translate(sunX, sunY);
-    ctx.rotate(time * 0.08);
-    ctx.fillStyle = 'rgba(254, 249, 195, 0.16)';
-    for (let i = 0; i < 10; i++) {
-      ctx.rotate((Math.PI * 2) / 10);
+    ctx.rotate(time * 0.05);
+    ctx.fillStyle = env.sunsetFactor > 0.3 ? 'rgba(255, 184, 0, 0.12)' : 'rgba(254, 249, 195, 0.13)';
+    for (let i = 0; i < 8; i++) {
+      ctx.rotate((Math.PI * 2) / 8);
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(-sunR * 0.25, -sunR * 4.4);
-      ctx.lineTo(sunR * 0.25, -sunR * 4.4);
+      ctx.lineTo(-sunR * 0.28, -sunR * 4.8);
+      ctx.lineTo(sunR * 0.28, -sunR * 4.8);
       ctx.closePath();
       ctx.fill();
     }
     ctx.restore();
   }
 
-  const sunGlow = ctx.createRadialGradient(sunX, sunY, sunR * 0.2, sunX, sunY, sunR * 2.5);
+  const sunGlow = ctx.createRadialGradient(sunX, sunY, sunR * 0.2, sunX, sunY, sunR * 2.6);
   sunGlow.addColorStop(0, env.nightFactor > 0.5 ? 'rgba(186, 230, 253, 0.85)' : 'rgba(254, 240, 138, 0.95)');
-  sunGlow.addColorStop(0.4, env.nightFactor > 0.5 ? 'rgba(34, 211, 238, 0.35)' : 'rgba(253, 224, 71, 0.4)');
-  sunGlow.addColorStop(1, 'rgba(253, 224, 71, 0)');
+  sunGlow.addColorStop(0.42, env.nightFactor > 0.5 ? 'rgba(0, 212, 255, 0.32)' : 'rgba(255, 184, 0, 0.36)');
+  sunGlow.addColorStop(1, 'rgba(255, 184, 0, 0)');
   ctx.fillStyle = sunGlow;
   ctx.beginPath();
-  ctx.arc(sunX, sunY, sunR * 2.5, 0, Math.PI * 2);
+  ctx.arc(sunX, sunY, sunR * 2.6, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = env.sunColor;
   ctx.beginPath();
-  ctx.arc(sunX, sunY, sunR * 0.72, 0, Math.PI * 2);
+  ctx.arc(sunX, sunY, sunR * 0.68, 0, Math.PI * 2);
   ctx.fill();
 
-  // Parallax clouds
-  const cloudAlpha = Math.max(0.28, 0.94 - env.nightFactor * 0.62);
+  // Layered stylized atmospheric clouds (sleek flat-bottomed coastal silhouettes)
+  const cloudAlpha = Math.max(0.2, 0.72 - env.nightFactor * 0.5);
   for (const cl of state.clouds) {
-    const cx = cl.x * width - state.player.laneX * cl.scale * 9;
+    const cx = cl.x * width - state.player.laneX * cl.scale * 8;
     const cy = cl.y * proj.height;
-    const s = cl.scale * Math.min(width / 390, 1.35);
+    const s = cl.scale * Math.min(width / 390, 1.3);
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(s, s);
-    ctx.fillStyle = env.sunsetFactor > 0.4
+    ctx.fillStyle = env.sunsetFactor > 0.35
       ? `rgba(254, 215, 170, ${cloudAlpha.toFixed(2)})`
-      : `rgba(255, 255, 255, ${cloudAlpha.toFixed(2)})`;
-    const puffs: Array<[number, number, number, number]> = [
-      [0, 0, 34, 15],
-      [-20, 4, 22, 12],
-      [22, 5, 20, 11],
-      [-4, -9, 20, 13],
-    ];
-    for (const [px, py, rx, ry] of puffs) {
-      ctx.beginPath();
-      ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
+      : `rgba(241, 245, 249, ${cloudAlpha.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.moveTo(-42, 8);
+    ctx.lineTo(42, 8);
+    ctx.quadraticCurveTo(46, -2, 26, -4);
+    ctx.quadraticCurveTo(14, -18, -4, -13);
+    ctx.quadraticCurveTo(-24, -16, -32, -3);
+    ctx.quadraticCurveTo(-45, -1, -42, 8);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
   }
 
-  // Distant islands
+  // Distant geometric Mediterranean coastline & marina skyline
   const islandShift = -state.player.laneX * 6;
-  drawIsland(ctx, width * 0.14 + islandShift, yHorizon + 2, width * 0.22, yHorizon * 0.22, env.islandColorA);
-  drawIsland(ctx, width * 0.87 + islandShift, yHorizon + 2, width * 0.26, yHorizon * 0.26, env.islandColorB);
+  drawCoastalRidge(ctx, width * 0.14 + islandShift, yHorizon + 2, width * 0.25, yHorizon * 0.22, env.islandColorA, env.nightFactor);
+  drawCoastalRidge(ctx, width * 0.86 + islandShift, yHorizon + 2, width * 0.28, yHorizon * 0.26, env.islandColorB, env.nightFactor);
 
-  // Distant lighthouse (with glowing beam at night!)
-  const lhX = width * 0.82 + islandShift;
+  // Geometric marina towers silhouette on right horizon
+  ctx.save();
+  const marinaX = width * 0.74 + islandShift * 1.1;
+  ctx.fillStyle = env.nightFactor > 0.35 ? 'rgba(15, 23, 42, 0.85)' : 'rgba(15, 41, 66, 0.28)';
+  const towers = [
+    [-18, 16, 8],
+    [-8, 24, 9],
+    [3, 19, 8],
+    [13, 13, 7],
+  ];
+  for (const [dx, th, tw] of towers) {
+    ctx.fillRect(marinaX + dx, yHorizon - th, tw, th);
+    if (env.nightFactor > 0.3) {
+      ctx.fillStyle = 'rgba(0, 212, 255, 0.55)';
+      ctx.fillRect(marinaX + dx + 2, yHorizon - th + 3, tw - 4, 2);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    }
+  }
+  ctx.restore();
+
+  // Sleek modern lighthouse with rotating searchlight beam
+  const lhX = width * 0.85 + islandShift;
   const lhY = yHorizon - yHorizon * 0.12;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(lhX - 3, lhY - 16, 6, 16);
-  ctx.fillStyle = '#ef4444';
-  ctx.fillRect(lhX - 3, lhY - 12, 6, 4);
-  ctx.fillRect(lhX - 4, lhY - 20, 8, 4);
-  if (env.nightFactor > 0.2) {
-    ctx.fillStyle = `rgba(254, 240, 138, ${(env.nightFactor * 0.85).toFixed(2)})`;
+  ctx.save();
+  ctx.fillStyle = '#e2e8f0';
+  ctx.beginPath();
+  ctx.moveTo(lhX - 4, lhY);
+  ctx.lineTo(lhX - 2.5, lhY - 20);
+  ctx.lineTo(lhX + 2.5, lhY - 20);
+  ctx.lineTo(lhX + 4, lhY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#ff3b5c';
+  ctx.fillRect(lhX - 3, lhY - 14, 6, 4);
+  ctx.fillStyle = '#0b0f17';
+  ctx.fillRect(lhX - 3.5, lhY - 23, 7, 3);
+
+  const beamAlpha = env.nightFactor > 0.2 ? 0.24 * env.nightFactor : 0.1;
+  const beamAngle = Math.sin(time * 0.9) * 0.35;
+  ctx.translate(lhX, lhY - 21);
+  ctx.rotate(beamAngle);
+  const beamGrad = ctx.createLinearGradient(0, 0, -width * 0.18, -14);
+  beamGrad.addColorStop(0, `rgba(255, 184, 0, ${(beamAlpha * 1.6).toFixed(2)})`);
+  beamGrad.addColorStop(1, 'rgba(255, 184, 0, 0)');
+  ctx.fillStyle = beamGrad;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-width * 0.18, -22);
+  ctx.lineTo(-width * 0.18, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Distant coastal sailboats gliding across horizon
+  const boatPositions = isLandscape ? [0.24, 0.72] : [0.28];
+  for (let i = 0; i < boatPositions.length; i++) {
+    const bx = ((boatPositions[i] + time * (0.008 + i * 0.004)) % 1.0) * width + islandShift * 0.5;
+    const by = yHorizon + 1;
+    ctx.save();
+    ctx.fillStyle = env.nightFactor > 0.4 ? 'rgba(148, 163, 184, 0.55)' : '#f8fafc';
     ctx.beginPath();
-    ctx.arc(lhX, lhY - 21, 5, 0, Math.PI * 2);
+    ctx.moveTo(bx, by - 14);
+    ctx.lineTo(bx + 9, by - 3);
+    ctx.lineTo(bx, by - 3);
+    ctx.closePath();
     ctx.fill();
+    ctx.fillStyle = '#0f2942';
+    ctx.beginPath();
+    ctx.moveTo(bx - 7, by - 2);
+    ctx.lineTo(bx + 10, by - 2);
+    ctx.lineTo(bx + 7, by + 2);
+    ctx.lineTo(bx - 4, by + 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
-  // Seagulls (fade out at deep night)
+  // Soft atmospheric horizon haze blend
+  const haze = ctx.createLinearGradient(0, yHorizon - 18, 0, yHorizon + 10);
+  haze.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  haze.addColorStop(0.55, env.nightFactor > 0.4 ? 'rgba(0, 212, 255, 0.14)' : 'rgba(255, 255, 255, 0.22)');
+  haze.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = haze;
+  ctx.fillRect(0, yHorizon - 18, width, 28);
+
+  // Distant seabirds (fade out at deep night)
   if (env.nightFactor < 0.8) {
-    ctx.strokeStyle = env.nightFactor > 0.4 ? 'rgba(224,242,254,0.6)' : '#0f2942';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = env.nightFactor > 0.4 ? 'rgba(224,242,254,0.55)' : '#0f2942';
+    ctx.lineWidth = 1.8;
     ctx.lineCap = 'round';
     for (const g of state.seagulls) {
       const gx = g.x * width - state.player.laneX * 11 * g.scale;
       const gy = g.y * proj.height;
-      const flap = Math.sin(time * 6.5 + g.wingPhase) * 5;
-      const gs = g.scale * 10;
+      const flap = Math.sin(time * 6.5 + g.wingPhase) * 4.5;
+      const gs = g.scale * 9.5;
       ctx.beginPath();
       ctx.moveTo(gx - gs, gy + flap);
-      ctx.quadraticCurveTo(gx - gs * 0.4, gy - 4 + flap * 0.4, gx, gy);
-      ctx.quadraticCurveTo(gx + gs * 0.4, gy - 4 + flap * 0.4, gx + gs, gy + flap);
+      ctx.quadraticCurveTo(gx - gs * 0.4, gy - 3.5 + flap * 0.4, gx, gy);
+      ctx.quadraticCurveTo(gx + gs * 0.4, gy - 3.5 + flap * 0.4, gx + gs, gy + flap);
       ctx.stroke();
     }
   }
 }
 
-function drawIsland(
+function drawCoastalRidge(
   ctx: CanvasRenderingContext2D,
   cx: number,
   baseY: number,
   w: number,
   h: number,
-  color: string
+  color: string,
+  nightFactor: number
 ): void {
   ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.moveTo(cx - w * 0.5, baseY);
-  ctx.quadraticCurveTo(cx - w * 0.2, baseY - h, cx, baseY - h * 0.72);
-  ctx.quadraticCurveTo(cx + w * 0.25, baseY - h * 1.15, cx + w * 0.5, baseY);
+  ctx.moveTo(cx - w * 0.55, baseY);
+  ctx.lineTo(cx - w * 0.24, baseY - h * 0.88);
+  ctx.lineTo(cx - w * 0.02, baseY - h * 0.56);
+  ctx.lineTo(cx + w * 0.24, baseY - h * 1.05);
+  ctx.lineTo(cx + w * 0.55, baseY);
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = '#fde68a';
-  ctx.fillRect(cx - w * 0.44, baseY - 3, w * 0.88, 3);
+  ctx.fillStyle = nightFactor > 0.4 ? 'rgba(0, 212, 255, 0.35)' : 'rgba(253, 230, 138, 0.72)';
+  ctx.fillRect(cx - w * 0.48, baseY - 2, w * 0.96, 2);
 }
 
 function drawOceanAndWaves(
@@ -547,45 +698,44 @@ function drawOceanAndWaves(
   ctx.fillStyle = env.nightFactor > 0.4 ? 'rgba(34, 211, 238, 0.75)' : 'rgba(255, 255, 255, 0.55)';
   ctx.fillRect(-20, yHorizon, width + 40, 2);
 
-  // Perspective wave crests
+  // Perspective wave crests (including wide outer flanks in Landscape!)
   const waveSpacing = 9;
   const offset = distance % waveSpacing;
+  const waveOffsets = proj.isLandscape ? [-2.25, 2.25, -3.7, 3.7] : [-2.25, 2.25];
   for (let i = 0; i < 12; i++) {
     const z = i * waveSpacing - offset + 2;
     if (z <= 0 || z > proj.zMax) continue;
     const p = project(proj, 0, z, 0);
-    const alpha = Math.min(0.48, p.t * 0.52);
+    const s = p.scale * proj.viewportScale;
+    const alpha = Math.min(0.45, p.t * 0.48);
     ctx.strokeStyle = env.nightFactor > 0.45
-      ? `rgba(34, 211, 238, ${alpha})`
+      ? `rgba(0, 212, 255, ${alpha})`
       : `rgba(224, 242, 254, ${alpha})`;
-    ctx.lineWidth = Math.max(1, p.scale * 3.1);
-    const crestW = 30 + p.scale * 56;
-    const shimmer = Math.sin(time * 3.1 + i * 1.4) * 16 * p.scale;
+    ctx.lineWidth = Math.max(1, s * 2.8);
+    const crestW = (26 + p.scale * 52) * proj.viewportScale;
+    const shimmer = Math.sin(time * 3.1 + i * 1.4) * 14 * s;
 
-    const lx = p.x - p.laneWidth * 2.25 + shimmer;
-    ctx.beginPath();
-    ctx.moveTo(lx - crestW * 0.5, p.y);
-    ctx.quadraticCurveTo(lx, p.y - 4.5 * p.scale, lx + crestW * 0.5, p.y);
-    ctx.stroke();
-
-    const rx = p.x + p.laneWidth * 2.25 - shimmer;
-    ctx.beginPath();
-    ctx.moveTo(rx - crestW * 0.5, p.y);
-    ctx.quadraticCurveTo(rx, p.y - 4.5 * p.scale, rx + crestW * 0.5, p.y);
-    ctx.stroke();
+    for (let wIdx = 0; wIdx < waveOffsets.length; wIdx++) {
+      const laneMult = waveOffsets[wIdx];
+      const wx = p.x + p.laneWidth * laneMult + (laneMult < 0 ? shimmer : -shimmer);
+      ctx.beginPath();
+      ctx.moveTo(wx - crestW * 0.5, p.y);
+      ctx.quadraticCurveTo(wx, p.y - 4 * s, wx + crestW * 0.5, p.y);
+      ctx.stroke();
+    }
   }
 
   // Soft rounded sun/moon shimmer ovals
   for (let i = 0; i < 14; i++) {
     const t = i / 13;
     const sy = yHorizon + 8 + t * (height - yHorizon) * 0.44;
-    const sx = width * 0.22 + Math.sin(time * 2.6 + i * 2.1) * (10 + t * 28);
+    const sx = width * (proj.isLandscape ? 0.18 : 0.22) + Math.sin(time * 2.6 + i * 2.1) * (10 + t * 28);
     const sw = 10 + t * 28 + Math.sin(time * 5 + i) * 5;
     const sh = 2 + t * 2.2;
     ctx.fillStyle = env.nightFactor > 0.45
-      ? `rgba(34, 211, 238, ${(0.35 + (1 - t) * 0.3).toFixed(2)})`
+      ? `rgba(0, 212, 255, ${(0.35 + (1 - t) * 0.3).toFixed(2)})`
       : env.sunsetFactor > 0.4
-        ? `rgba(253, 186, 116, ${(0.45 + (1 - t) * 0.3).toFixed(2)})`
+        ? `rgba(255, 184, 0, ${(0.42 + (1 - t) * 0.28).toFixed(2)})`
         : `rgba(254, 249, 195, ${(0.42 + (1 - t) * 0.28).toFixed(2)})`;
     ctx.beginPath();
     ctx.ellipse(sx, sy, sw * 0.5, sh * 0.55, 0, 0, Math.PI * 2);
@@ -599,14 +749,15 @@ function drawOceanAndWaves(
     const ripplePhase = (time * 1.1 + i * 0.37) % 1;
     for (const side of [-1, 1] as const) {
       const rp = project(proj, side * 1.88, z, 0);
-      ctx.strokeStyle = `rgba(186, 230, 253, ${(1 - ripplePhase) * 0.45})`;
-      ctx.lineWidth = Math.max(1, 2.2 * rp.scale);
+      const rs = rp.scale * proj.viewportScale;
+      ctx.strokeStyle = `rgba(186, 230, 253, ${(1 - ripplePhase) * 0.42})`;
+      ctx.lineWidth = Math.max(1, 2 * rs);
       ctx.beginPath();
       ctx.ellipse(
         rp.x,
-        rp.y + 8 * rp.scale,
-        (16 + ripplePhase * 34) * rp.scale,
-        (5 + ripplePhase * 10) * rp.scale,
+        rp.y + 8 * rs,
+        (15 + ripplePhase * 30) * rs,
+        (4.5 + ripplePhase * 9) * rs,
         0,
         0,
         Math.PI * 2
@@ -618,36 +769,37 @@ function drawOceanAndWaves(
   // Bobbing ocean buoys
   for (const buoy of buoys) {
     if (buoy.z <= -3 || buoy.z > proj.zMax - 4) continue;
-    const p = project(proj, buoy.side * 2.38, buoy.z, 0);
-    const bob = Math.sin(time * 4.2 + buoy.bobPhase) * 4.5 * p.scale;
-    const s = p.scale;
+    const laneOffset = proj.isLandscape ? buoy.side * 2.85 : buoy.side * 2.38;
+    const p = project(proj, laneOffset, buoy.z, 0);
+    const s = p.scale * proj.viewportScale;
+    const bob = Math.sin(time * 4.2 + buoy.bobPhase) * 4.5 * s;
     ctx.save();
     ctx.translate(p.x, p.y + bob);
 
     ctx.strokeStyle = 'rgba(224, 242, 254, 0.65)';
-    ctx.lineWidth = Math.max(1, 2 * s);
+    ctx.lineWidth = Math.max(1, 1.8 * s);
     ctx.beginPath();
-    ctx.ellipse(0, 4 * s, 20 * s, 6 * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 4 * s, 19 * s, 5.5 * s, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.fillStyle = buoy.color;
     ctx.strokeStyle = '#0f2942';
-    ctx.lineWidth = Math.max(1, 2 * s);
+    ctx.lineWidth = Math.max(1, 1.8 * s);
     ctx.beginPath();
-    ctx.moveTo(-12 * s, 4 * s);
-    ctx.lineTo(-8 * s, -22 * s);
-    ctx.lineTo(8 * s, -22 * s);
-    ctx.lineTo(12 * s, 4 * s);
+    ctx.moveTo(-11 * s, 4 * s);
+    ctx.lineTo(-7.5 * s, -20 * s);
+    ctx.lineTo(7.5 * s, -20 * s);
+    ctx.lineTo(11 * s, 4 * s);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-10 * s, -12 * s, 20 * s, 6 * s);
+    ctx.fillRect(-9.5 * s, -11 * s, 19 * s, 5.5 * s);
 
-    ctx.fillStyle = '#fef08a';
+    ctx.fillStyle = '#ffb800';
     ctx.beginPath();
-    ctx.arc(0, -25 * s, 4.5 * s, 0, Math.PI * 2);
+    ctx.arc(0, -23 * s, 4.2 * s, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
@@ -669,28 +821,29 @@ function drawPierDeck(
   const nearLeft = project(proj, -1.5, -5.5, 0);
   const nearRight = project(proj, 1.5, -5.5, 0);
 
-  ctx.fillStyle = env.nightFactor > 0.35 ? 'rgba(2, 6, 23, 0.56)' : 'rgba(7, 35, 62, 0.42)';
+  // Pier drop shadow over ocean
+  ctx.fillStyle = env.nightFactor > 0.35 ? 'rgba(2, 6, 23, 0.62)' : 'rgba(7, 35, 62, 0.45)';
   ctx.beginPath();
   ctx.moveTo(farLeft.x - 10, farLeft.y);
   ctx.lineTo(farRight.x + 10, farRight.y);
-  ctx.lineTo(nearRight.x + 34, nearRight.y + 18);
-  ctx.lineTo(nearLeft.x - 34, nearLeft.y + 18);
+  ctx.lineTo(nearRight.x + 30 * proj.viewportScale, nearRight.y + 16);
+  ctx.lineTo(nearLeft.x - 30 * proj.viewportScale, nearLeft.y + 16);
   ctx.closePath();
   ctx.fill();
 
   const deckGrad = ctx.createLinearGradient(0, proj.yHorizon, 0, proj.height);
   if (env.nightFactor > 0.35) {
-    deckGrad.addColorStop(0, '#33293a');
-    deckGrad.addColorStop(0.5, '#4c3a4e');
-    deckGrad.addColorStop(1, '#3b2c3d');
+    deckGrad.addColorStop(0, '#1e2538');
+    deckGrad.addColorStop(0.5, '#2b344d');
+    deckGrad.addColorStop(1, '#1a2030');
   } else if (env.sunsetFactor > 0.2) {
-    deckGrad.addColorStop(0, '#854d2b');
-    deckGrad.addColorStop(0.5, '#b66f3f');
-    deckGrad.addColorStop(1, '#96582f');
+    deckGrad.addColorStop(0, '#7c4527');
+    deckGrad.addColorStop(0.5, '#a86338');
+    deckGrad.addColorStop(1, '#854b27');
   } else {
-    deckGrad.addColorStop(0, '#9a6332');
-    deckGrad.addColorStop(0.5, '#c68a51');
-    deckGrad.addColorStop(1, '#a96c35');
+    deckGrad.addColorStop(0, '#8d592c');
+    deckGrad.addColorStop(0.5, '#bd8049');
+    deckGrad.addColorStop(1, '#9b6230');
   }
   ctx.fillStyle = deckGrad;
   ctx.beginPath();
@@ -701,6 +854,7 @@ function drawPierDeck(
   ctx.closePath();
   ctx.fill();
 
+  // Perspective wooden planks
   const plankLen = 2.6;
   const startIndex = Math.floor(distance / plankLen);
   const endIndex = startIndex + Math.ceil(proj.zMax / plankLen) + 2;
@@ -718,11 +872,11 @@ function drawPierDeck(
     const tone =
       env.nightFactor > 0.35
         ? i % 2 === 0
-          ? 'rgba(56, 189, 248, 0.08)'
-          : 'rgba(15, 23, 42, 0.24)'
+          ? 'rgba(0, 212, 255, 0.06)'
+          : 'rgba(11, 15, 23, 0.25)'
         : i % 2 === 0
-          ? 'rgba(254, 215, 170, 0.16)'
-          : 'rgba(92, 51, 20, 0.14)';
+          ? 'rgba(254, 215, 170, 0.14)'
+          : 'rgba(72, 39, 14, 0.14)';
     ctx.fillStyle = tone;
     ctx.beginPath();
     ctx.moveTo(lz1.x, lz1.y);
@@ -732,18 +886,45 @@ function drawPierDeck(
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = env.nightFactor > 0.35 ? 'rgba(15, 23, 42, 0.56)' : 'rgba(72, 39, 14, 0.42)';
-    ctx.lineWidth = Math.max(1, lz0.scale * 2.2);
+    ctx.strokeStyle = env.nightFactor > 0.35 ? 'rgba(11, 15, 23, 0.62)' : 'rgba(62, 33, 12, 0.44)';
+    ctx.lineWidth = Math.max(1, lz0.scale * 2.0 * proj.viewportScale);
     ctx.beginPath();
     ctx.moveTo(lz0.x, lz0.y);
     ctx.lineTo(rz0.x, rz0.y);
     ctx.stroke();
   }
 
+  // Painted luminous 100m / 500m distance floor markers directly on the pier planks
+  const firstMarker = Math.max(100, Math.floor(distance / 100) * 100);
+  for (let m = firstMarker; m <= distance + proj.zMax; m += 100) {
+    const mz = m - distance;
+    if (mz < 1 || mz > proj.zMax - 4) continue;
+    const isMajor = m % 500 === 0;
+    const ml = project(proj, -1.42, mz, 0);
+    const mr = project(proj, 1.42, mz, 0);
+    const mc = project(proj, 0, mz, 0);
+    const ms = mc.scale * proj.viewportScale;
+    ctx.save();
+    ctx.strokeStyle = isMajor ? 'rgba(255, 184, 0, 0.68)' : 'rgba(0, 212, 255, 0.42)';
+    ctx.lineWidth = Math.max(1.5, (isMajor ? 4.5 : 2.5) * ms);
+    ctx.beginPath();
+    ctx.moveTo(ml.x, ml.y);
+    ctx.lineTo(mr.x, mr.y);
+    ctx.stroke();
+    if (ms > 0.34) {
+      ctx.fillStyle = isMajor ? 'rgba(255, 214, 102, 0.92)' : 'rgba(165, 243, 252, 0.8)';
+      ctx.font = `900 ${Math.max(9, Math.round((isMajor ? 15 : 12) * ms))}px Rubik, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${m}m`, mc.x, mc.y - 9 * ms);
+    }
+    ctx.restore();
+  }
+
   if (turboActive || feverActive) {
     const sheen = ctx.createLinearGradient(0, proj.yHorizon, 0, proj.height);
-    sheen.addColorStop(0, feverActive ? 'rgba(250, 204, 21, 0.08)' : 'rgba(34, 211, 238, 0.08)');
-    sheen.addColorStop(1, feverActive ? 'rgba(34, 211, 238, 0.1)' : 'rgba(250, 204, 21, 0.09)');
+    sheen.addColorStop(0, feverActive ? 'rgba(255, 184, 0, 0.08)' : 'rgba(0, 212, 255, 0.08)');
+    sheen.addColorStop(1, feverActive ? 'rgba(0, 212, 255, 0.1)' : 'rgba(255, 184, 0, 0.09)');
     ctx.fillStyle = sheen;
     ctx.beginPath();
     ctx.moveTo(farLeft.x, farLeft.y);
@@ -754,52 +935,58 @@ function drawPierDeck(
     ctx.fill();
   }
 
+  // Sleek semi-transparent lane-guide strips (replaces thick cartoonish dashed white road lines)
   for (const laneEdge of [-0.5, 0.5]) {
     const f = project(proj, laneEdge, proj.zMax, 0);
     const n = project(proj, laneEdge, -5.5, 0);
-    ctx.strokeStyle = feverActive
-      ? 'rgba(250, 204, 21, 0.95)'
-      : turboActive
-        ? 'rgba(254, 240, 138, 0.94)'
-        : env.nightFactor > 0.35
-          ? 'rgba(34, 211, 238, 0.65)'
-          : 'rgba(255, 247, 237, 0.72)';
-    ctx.lineWidth = Math.max(2, proj.trackWidthBottom * 0.014);
-    ctx.setLineDash([14, 10]);
-    ctx.lineDashOffset = (distance * 12) % 24;
+    const guideGrad = ctx.createLinearGradient(f.x, f.y, n.x, n.y);
+    if (feverActive) {
+      guideGrad.addColorStop(0, 'rgba(255, 184, 0, 0.12)');
+      guideGrad.addColorStop(1, 'rgba(255, 184, 0, 0.65)');
+    } else if (turboActive || env.nightFactor > 0.35) {
+      guideGrad.addColorStop(0, 'rgba(0, 212, 255, 0.12)');
+      guideGrad.addColorStop(1, 'rgba(0, 212, 255, 0.6)');
+    } else {
+      guideGrad.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
+      guideGrad.addColorStop(1, 'rgba(255, 247, 237, 0.44)');
+    }
+    ctx.strokeStyle = guideGrad;
+    ctx.lineWidth = Math.max(1.5, proj.trackWidthBottom * 0.0085);
     ctx.beginPath();
     ctx.moveTo(f.x, f.y);
     ctx.lineTo(n.x, n.y);
     ctx.stroke();
-    ctx.setLineDash([]);
   }
 
+  // Brushed-metal + wood side railings with embedded LED strips
   for (const side of [-1, 1] as const) {
     const f = project(proj, side * 1.5, proj.zMax, 0);
     const n = project(proj, side * 1.5, -5.5, 0);
-    ctx.strokeStyle = env.nightFactor > 0.35 ? '#1e293b' : '#6c3c16';
-    ctx.lineWidth = Math.max(4, proj.trackWidthBottom * 0.026);
+    ctx.strokeStyle = env.nightFactor > 0.35 ? '#131a26' : '#583011';
+    ctx.lineWidth = Math.max(4, proj.trackWidthBottom * 0.024);
     ctx.beginPath();
     ctx.moveTo(f.x, f.y);
     ctx.lineTo(n.x, n.y);
     ctx.stroke();
 
-    ctx.strokeStyle =
-      env.nightFactor > 0.25
-        ? `rgba(34, 211, 238, ${0.45 + env.nightFactor * 0.5})`
-        : '#dca36d';
-    ctx.lineWidth = Math.max(1.5, proj.trackWidthBottom * 0.008);
+    const ledAlpha = Math.min(0.95, 0.38 + env.nightFactor * 0.5 + (feverActive ? 0.35 : 0) + beatPulse * 0.25);
+    ctx.strokeStyle = feverActive
+      ? `rgba(255, 184, 0, ${ledAlpha.toFixed(2)})`
+      : env.nightFactor > 0.2 || turboActive
+        ? `rgba(0, 212, 255, ${ledAlpha.toFixed(2)})`
+        : 'rgba(220, 163, 109, 0.88)';
+    ctx.lineWidth = Math.max(1.4, proj.trackWidthBottom * 0.0075);
     ctx.beginPath();
     ctx.moveTo(f.x, f.y - 1);
     ctx.lineTo(n.x, n.y - 2);
     ctx.stroke();
   }
 
-  // Scrolling wooden posts & gently swaying harbor ropes
+  // Scrolling brushed-metal/wood pier posts & cables
   const postSpacing = 12;
   const firstPost = Math.floor(distance / postSpacing);
   const lastPost = firstPost + Math.ceil(proj.zMax / postSpacing) + 1;
-  const ropeBounce = Math.sin(time * 3.6) * 3.5;
+  const ropeBounce = Math.sin(time * 3.6) * 3.0;
 
   for (let i = lastPost; i >= firstPost; i--) {
     const z = i * postSpacing - distance;
@@ -809,54 +996,49 @@ function drawPierDeck(
 
     for (const side of [-1, 1] as const) {
       const p = project(proj, side * 1.56, z, 0);
-      const s = p.scale;
-      const postW = 18 * s;
-      const postH = 62 * s;
+      const s = p.scale * proj.viewportScale;
+      const postW = 16 * s;
+      const postH = 56 * s;
 
       if (nextZ < proj.zMax) {
         const pNext = project(proj, side * 1.56, nextZ, 0);
+        const sNext = pNext.scale * proj.viewportScale;
         const midX = (p.x + pNext.x) * 0.5;
         const midY =
-          (p.y - postH * 0.72 + pNext.y - 62 * pNext.scale * 0.72) * 0.5 + (16 + ropeBounce) * s;
-        ctx.strokeStyle = env.nightFactor > 0.35 ? 'rgba(56, 189, 248, 0.5)' : '#e7d0a6';
-        ctx.lineWidth = Math.max(1, 5.5 * s);
+          (p.y - postH * 0.72 + pNext.y - 56 * sNext * 0.72) * 0.5 + (14 + ropeBounce) * s;
+        ctx.strokeStyle = env.nightFactor > 0.35 ? 'rgba(0, 212, 255, 0.45)' : '#e2e8f0';
+        ctx.lineWidth = Math.max(1, 4.2 * s);
         ctx.beginPath();
-        ctx.moveTo(pNext.x, pNext.y - 62 * pNext.scale * 0.72);
+        ctx.moveTo(pNext.x, pNext.y - 56 * sNext * 0.72);
         ctx.quadraticCurveTo(midX, midY, p.x, p.y - postH * 0.72);
-        ctx.stroke();
-        ctx.strokeStyle = env.nightFactor > 0.35 ? '#0284c7' : '#8d6e4c';
-        ctx.lineWidth = Math.max(0.8, 1.5 * s);
         ctx.stroke();
       }
 
-      ctx.fillStyle = env.nightFactor > 0.35 ? '#334155' : '#7c4a1d';
-      ctx.strokeStyle = env.nightFactor > 0.35 ? '#0f172a' : '#3b210b';
-      ctx.lineWidth = Math.max(1, 2.2 * s);
+      ctx.fillStyle = env.nightFactor > 0.35 ? '#1e293b' : '#6c3c16';
+      ctx.strokeStyle = '#0b0f17';
+      ctx.lineWidth = Math.max(1, 2.0 * s);
       ctx.beginPath();
-      ctx.roundRect(p.x - postW / 2, p.y - postH, postW, postH + 8 * s, 4 * s);
+      ctx.roundRect(p.x - postW / 2, p.y - postH, postW, postH + 7 * s, 3.5 * s);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = env.nightFactor > 0.35 ? '#475569' : '#b4743f';
-      ctx.fillRect(p.x - postW * 0.25, p.y - postH + 4 * s, postW * 0.28, postH - 4 * s);
-
-      ctx.fillStyle = env.nightFactor > 0.35 ? '#22d3ee' : '#e7d0a6';
-      ctx.fillRect(p.x - postW * 0.55, p.y - postH * 0.76, postW * 1.1, 7 * s);
+      ctx.fillStyle = env.nightFactor > 0.35 ? '#00d4ff' : '#ffb800';
+      ctx.fillRect(p.x - postW * 0.55, p.y - postH * 0.76, postW * 1.1, 5.5 * s);
 
       if (env.nightFactor > 0.2 || beatPulse > 0.15) {
         const lampGlow = (0.42 + 0.32 * Math.sin(time * 5 + i)) * env.nightFactor + beatPulse * 0.45;
         const lampColor =
           i % 2 === 0
-            ? `rgba(34, 211, 238, ${Math.min(0.95, lampGlow)})`
-            : `rgba(250, 204, 21, ${Math.min(0.95, lampGlow)})`;
+            ? `rgba(0, 212, 255, ${Math.min(0.95, lampGlow)})`
+            : `rgba(255, 184, 0, ${Math.min(0.95, lampGlow)})`;
         ctx.save();
         ctx.fillStyle = lampColor;
         ctx.beginPath();
-        ctx.arc(p.x, p.y - postH - 3 * s, (10 + beatPulse * 5) * s, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y - postH - 3 * s, (9 + beatPulse * 4.5) * s, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = i % 2 === 0 ? '#67e8f9' : '#fef08a';
         ctx.beginPath();
-        ctx.arc(p.x, p.y - postH - 3 * s, 4 * s, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y - postH - 3 * s, 3.6 * s, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
@@ -933,15 +1115,16 @@ function drawCollectible(
 
   const ground = project(proj, c.laneX, c.z, 0);
   const pos = project(proj, c.laneX, c.z, c.yWorld + bob);
-  const s = pos.scale;
+  const s = pos.scale * proj.viewportScale;
+  const gScale = ground.scale * proj.viewportScale;
   const isCoin = c.kind === 'coin';
-  const iconSize = (isCoin ? 52 : c.kind === 'banana' ? 64 : 74) * s * (c.isGolden ? 1.12 : 1);
+  const iconSize = (isCoin ? 46 : c.kind === 'banana' ? 56 : 64) * s * (c.isGolden ? 1.12 : 1);
 
   // 1. Detached ground shadow firmly anchored on the pier planks directly beneath the item
   if (isAerial) {
     const altFactor = Math.max(0.36, 1 - c.yWorld * 0.26);
-    const rx = 24 * ground.scale * altFactor;
-    const ry = 8.2 * ground.scale * altFactor;
+    const rx = 22 * gScale * altFactor;
+    const ry = 7.5 * gScale * altFactor;
     // Soft outer penumbra + crisp core anchor
     ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
     ctx.beginPath();
@@ -959,13 +1142,13 @@ function drawCollectible(
       ctx.strokeStyle = c.isGolden
         ? `rgba(250, 204, 21, ${((1 - pulse) * 0.78).toFixed(2)})`
         : `rgba(56, 189, 248, ${((1 - pulse) * 0.82).toFixed(2)})`;
-      ctx.lineWidth = Math.max(1.2, 2.4 * ground.scale);
+      ctx.lineWidth = Math.max(1.2, 2.2 * gScale);
       ctx.beginPath();
       ctx.ellipse(
         ground.x,
         ground.y,
-        (14 + pulse * 24) * ground.scale,
-        (4.5 + pulse * 8.5) * ground.scale,
+        (13 + pulse * 22) * gScale,
+        (4.2 + pulse * 8.0) * gScale,
         0,
         0,
         Math.PI * 2
@@ -975,7 +1158,7 @@ function drawCollectible(
 
     // 2. Vertical elevation tether + light column + rising ▲ air chevrons (shadow -> hovering item)
     const topY = pos.y - iconSize * 0.04;
-    const botY = ground.y - 2 * ground.scale;
+    const botY = ground.y - 2 * gScale;
     const span = botY - topY;
     if (span > 8 * s) {
       const colGrad = ctx.createLinearGradient(ground.x, botY, pos.x, topY);
@@ -1033,7 +1216,7 @@ function drawCollectible(
     // Tight grounded contact shadow directly beneath ground-level items
     ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
     ctx.beginPath();
-    ctx.ellipse(ground.x, ground.y, 21 * ground.scale, 6.8 * ground.scale, 0, 0, Math.PI * 2);
+    ctx.ellipse(ground.x, ground.y, 19 * gScale, 6.2 * gScale, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -1171,8 +1354,8 @@ function drawObstacle(
   time: number
 ): void {
   const base = project(proj, o.lane, o.z, 0);
-  const s = base.scale;
-  const w = base.laneWidth * 0.84;
+  const s = base.scale * proj.viewportScale;
+  const w = base.laneWidth * 0.80;
 
   ctx.save();
   if (o.smashed) {
@@ -1688,3 +1871,145 @@ function drawFloatingTexts(ctx: CanvasRenderingContext2D, texts: FloatingText[])
     ctx.restore();
   }
 }
+
+function drawGhostRival(
+  ctx: CanvasRenderingContext2D,
+  proj: Projection,
+  assets: GameAssets,
+  ghost: { laneX: number; z: number; y: number; isSliding: boolean; label: string },
+  time: number
+): void {
+  const ground = project(proj, ghost.laneX, ghost.z, 0);
+  const foot = project(proj, ghost.laneX, ghost.z, ghost.y);
+  const baseH =
+    Math.min(proj.trackWidthBottom * 0.41, (proj.yPlayer - proj.yHorizon) * 0.32) * ground.scale;
+  const h = ghost.isSliding ? baseH * 0.62 : baseH;
+  const skin = assets.skins.skin_default;
+  const aspect = skin.height > 0 ? skin.width / skin.height : 0.72;
+  const w = h * aspect;
+
+  ctx.save();
+  // Holographic floor ring
+  ctx.fillStyle = 'rgba(0, 212, 255, 0.22)';
+  ctx.strokeStyle = 'rgba(0, 212, 255, 0.65)';
+  ctx.lineWidth = Math.max(1.2, 2 * ground.scale);
+  ctx.beginPath();
+  ctx.ellipse(ground.x, ground.y, Math.max(8, w * 0.36), Math.max(3, w * 0.12), 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Translucent hologram Leroy
+  ctx.globalAlpha = 0.42 + 0.08 * Math.sin(time * 8);
+  ctx.shadowColor = '#00D4FF';
+  ctx.shadowBlur = 12 * ground.scale;
+  if (skin.canvas && skin.width > 0) {
+    ctx.drawImage(skin.canvas, foot.x - w / 2, foot.y - h, w, h);
+  } else {
+    ctx.fillStyle = 'rgba(0, 212, 255, 0.65)';
+    ctx.beginPath();
+    ctx.roundRect(foot.x - w * 0.3, foot.y - h, w * 0.6, h, 8);
+    ctx.fill();
+  }
+  ctx.shadowBlur = 0;
+
+  // Compact label pill above ghost
+  if (ground.scale > 0.28) {
+    ctx.globalAlpha = 0.85;
+    ctx.font = `800 ${Math.max(10, Math.round(12 * ground.scale))}px Rubik, Heebo, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = '#00D4FF';
+    ctx.strokeStyle = '#0B0F17';
+    ctx.lineWidth = 3;
+    ctx.strokeText(ghost.label, foot.x, foot.y - h - 6 * ground.scale);
+    ctx.fillText(ghost.label, foot.x, foot.y - h - 6 * ground.scale);
+  }
+  ctx.restore();
+}
+
+function drawSeagullAttack(
+  ctx: CanvasRenderingContext2D,
+  proj: Projection,
+  attack: { lane: number; z: number; phase: 'warning' | 'swoop'; warningRatio: number },
+  time: number
+): void {
+  const pulse = 0.55 + 0.45 * Math.sin(time * 18);
+
+  // Signal Coral danger lane telegraph strip + target reticle on the pier
+  const nearPt = project(proj, attack.lane, 0, 0);
+  const farPt = project(proj, attack.lane, 52, 0);
+  ctx.save();
+  ctx.fillStyle = `rgba(255, 59, 92, ${attack.phase === 'warning' ? 0.18 + 0.14 * pulse : 0.24})`;
+  ctx.beginPath();
+  ctx.moveTo(nearPt.x - nearPt.laneWidth * 0.42, nearPt.y);
+  ctx.lineTo(nearPt.x + nearPt.laneWidth * 0.42, nearPt.y);
+  ctx.lineTo(farPt.x + farPt.laneWidth * 0.42, farPt.y);
+  ctx.lineTo(farPt.x - farPt.laneWidth * 0.42, farPt.y);
+  ctx.closePath();
+  ctx.fill();
+
+  // Target reticle at z = 2
+  const targetPt = project(proj, attack.lane, 2, 0);
+  const r = Math.max(12, targetPt.laneWidth * 0.34);
+  ctx.strokeStyle = `rgba(255, 59, 92, ${0.75 + 0.25 * pulse})`;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.ellipse(targetPt.x, targetPt.y, r, r * 0.38, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Swooping giant coastal seagull
+  const gullZ = attack.phase === 'warning' ? 75 - (1 - attack.warningRatio) * 28 : attack.z;
+  const gullHeight = attack.phase === 'warning' ? 2.4 : 0.95 + Math.max(0, gullZ / 40);
+  const pt = project(proj, attack.lane, gullZ, gullHeight);
+  const s = pt.scale * proj.viewportScale;
+  const flap = Math.sin(time * 22) * 16 * s;
+
+  ctx.translate(pt.x, pt.y);
+  // Shadow on deck
+  const shadowPt = project(proj, attack.lane, gullZ, 0);
+  ctx.save();
+  ctx.translate(0, shadowPt.y - pt.y);
+  ctx.fillStyle = 'rgba(11, 15, 23, 0.36)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 34 * s, 11 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Wings
+  ctx.fillStyle = '#f8fafc';
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = Math.max(1.5, 2.5 * s);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(-28 * s, -22 * s + flap, -54 * s, -6 * s + flap * 1.2);
+  ctx.quadraticCurveTo(-24 * s, 8 * s, 0, 6 * s);
+  ctx.quadraticCurveTo(24 * s, 8 * s, 54 * s, -6 * s + flap * 1.2);
+  ctx.quadraticCurveTo(28 * s, -22 * s + flap, 0, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Body & mischievous coral-orange beak
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.ellipse(0, 4 * s, 16 * s, 12 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFB800';
+  ctx.beginPath();
+  ctx.moveTo(-4 * s, 8 * s);
+  ctx.lineTo(4 * s, 8 * s);
+  ctx.lineTo(0, 22 * s);
+  ctx.closePath();
+  ctx.fill();
+
+  // Mischievous eyes
+  ctx.fillStyle = '#0B0F17';
+  ctx.beginPath();
+  ctx.arc(-5 * s, 2 * s, 2.4 * s, 0, Math.PI * 2);
+  ctx.arc(5 * s, 2 * s, 2.4 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+

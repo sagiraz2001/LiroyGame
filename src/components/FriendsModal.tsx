@@ -1,221 +1,340 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { getEquippedBadges, getShopItem } from '../game/shopCatalog';
-import { FriendLeaderboardEntry, PlayerProfile } from '../game/types';
-import { addFriendByQuery, fetchLeaderboard, removeFriend } from '../services/profileService';
-import { GoogleGIcon } from './Icons';
+import { DuelTarget, FriendLeaderboardEntry, PlayerProfile } from '../game/types';
+import {
+  addFriendByQuery,
+  fetchLeaderboard,
+  getTodayDateKey,
+  removeFriend,
+} from '../services/profileService';
+import {
+  getLeagueForScore,
+  getTimeUntilWeeklyReset,
+  LEAGUE_TIERS,
+} from '../services/rankService';
+import { CalendarIcon, CrownIcon, FlameIcon, SwordsIcon, TrophyIcon, UsersIcon } from './Icons';
 
 interface FriendsModalProps {
   profile: PlayerProfile;
-  onProfileChange: (profile: PlayerProfile) => void;
-  onGoogleSignIn: () => Promise<void>;
+  onProfileUpdated: (profile: PlayerProfile) => void;
+  onStartDuel?: (target: DuelTarget) => void;
+  onStartDailyChallenge?: () => void;
   onClose: () => void;
 }
 
+type LeaderboardTab = 'alltime' | 'weekly' | 'daily';
+
 export function FriendsModal({
   profile,
-  onProfileChange,
-  onGoogleSignIn,
+  onProfileUpdated,
+  onStartDuel,
+  onStartDailyChallenge,
   onClose,
 }: FriendsModalProps) {
+  const [tab, setTab] = useState<LeaderboardTab>('alltime');
   const [entries, setEntries] = useState<FriendLeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState('');
-  const [status, setStatus] = useState<{ kind: 'info' | 'success' | 'error'; text: string } | null>(
-    null
-  );
-  const [copied, setCopied] = useState(false);
+  const [queryText, setQueryText] = useState('');
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  const loadBoard = async (p: PlayerProfile) => {
+  const loadBoard = async () => {
     setLoading(true);
-    const board = await fetchLeaderboard(p);
-    setEntries(board);
-    setLoading(false);
+    try {
+      const data = await fetchLeaderboard(profile);
+      setEntries(data);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    void loadBoard(profile);
+    void loadBoard();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile.uid, profile.highScore, profile.friends.length, profile.equipped]);
+  }, [profile.uid, profile.highScore, profile.weeklyBestScore, profile.dailyChallengeScore, profile.friends.length]);
 
   const handleAddFriend = async (e: FormEvent) => {
     e.preventDefault();
-    setStatus(null);
-    const res = await addFriendByQuery(profile, query);
-    if (res.ok) {
-      onProfileChange(res.profile);
-      setQuery('');
-      setStatus({ kind: 'success', text: res.message });
-      await loadBoard(res.profile);
+    if (!queryText.trim() || submitting) return;
+    setSubmitting(true);
+    setFeedback(null);
+    const result = await addFriendByQuery(profile, queryText);
+    setSubmitting(false);
+    if (result.ok) {
+      onProfileUpdated(result.profile);
+      setQueryText('');
+      setFeedback({ kind: 'ok', text: result.message });
     } else {
-      setStatus({ kind: 'error', text: res.error });
+      setFeedback({ kind: 'err', text: result.error });
     }
   };
 
-  const handleRemoveFriend = async (friendUid: string) => {
-    const next = await removeFriend(profile, friendUid);
-    onProfileChange(next);
-    setStatus({ kind: 'info', text: 'החבר הוסר מהרשימה.' });
-    await loadBoard(next);
+  const handleRemove = async (uid: string) => {
+    const next = await removeFriend(profile, uid);
+    onProfileUpdated(next);
   };
 
-  const handleCopyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(profile.friendCode);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setStatus({ kind: 'info', text: `קוד החבר שלך: ${profile.friendCode}` });
+  const myWeeklyScore = profile.weeklyBestScore ?? 0;
+  const myLeague = getLeagueForScore(myWeeklyScore);
+  const todayKey = getTodayDateKey();
+
+  const sortedEntries = [...entries].sort((a, b) => {
+    if (tab === 'weekly') {
+      return (b.weeklyBestScore ?? 0) - (a.weeklyBestScore ?? 0) || b.highScore - a.highScore;
     }
-  };
+    if (tab === 'daily') {
+      const aScore = a.dailyChallengeDate === todayKey ? a.dailyChallengeScore ?? 0 : 0;
+      const bScore = b.dailyChallengeDate === todayKey ? b.dailyChallengeScore ?? 0 : 0;
+      return bScore - aScore || (b.dailyChallengeDistance ?? 0) - (a.dailyChallengeDistance ?? 0);
+    }
+    return b.highScore - a.highScore || b.bestDistance - a.bestDistance;
+  });
 
-  const myFriendsEntries = entries.filter((e) => !e.isSampleRival);
-  const suggestedEntries = entries.filter((e) => e.isSampleRival);
+  const friendRows = sortedEntries.filter((e) => !e.isSampleRival);
+  const rivalRows = sortedEntries.filter((e) => e.isSampleRival);
 
-  const renderRow = (entry: FriendLeaderboardEntry, rank: number) => {
-    const badges = getEquippedBadges(entry.equipped);
-    const canRemove = !entry.isCurrentUser && profile.friends.includes(entry.uid);
+  const renderCard = (entry: FriendLeaderboardEntry, rank: number) => {
+    const scoreVal =
+      tab === 'weekly'
+        ? entry.weeklyBestScore ?? 0
+        : tab === 'daily'
+          ? entry.dailyChallengeDate === todayKey
+            ? entry.dailyChallengeScore ?? 0
+            : 0
+          : entry.highScore;
+    const distVal =
+      tab === 'daily'
+        ? entry.dailyChallengeDate === todayKey
+          ? entry.dailyChallengeDistance ?? 0
+          : 0
+        : entry.bestDistance;
+    const league = tab === 'weekly' ? getLeagueForScore(entry.weeklyBestScore ?? 0) : null;
+
     return (
       <div
         key={entry.uid}
-        className={`leader-row ${entry.isCurrentUser ? 'me' : ''}`}
-        id={`lb-row-${entry.username}`}
+        className={`lb-card ${entry.isCurrentUser ? 'me' : ''} ${entry.isSampleRival ? 'bot' : ''}`}
       >
-        <div className={`leader-rank ${rank <= 3 ? `r${rank}` : ''}`}>
-          {rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : rank}
-        </div>
-
-        <div className="leader-avatar" aria-hidden="true">
-          {entry.photoURL ? (
-            <img src={entry.photoURL} alt="" />
-          ) : (
-            (entry.username[0] ?? 'ל').toUpperCase()
-          )}
-        </div>
-
-        <div className="leader-info">
-          <div className="leader-name-row">
-            <span className="leader-name">{entry.displayName}</span>
-            {entry.isCurrentUser && <span className="leader-tag me">אתה</span>}
-            {entry.isSampleRival && <span className="leader-tag bot">בוט</span>}
-            {badges.filter((b) => getShopItem(b.id)?.category !== 'music').length > 0 && (
-              <span className="leader-gear" aria-hidden="true">
-                {badges
-                  .filter((b) => getShopItem(b.id)?.category !== 'music')
-                  .slice(0, 3)
-                  .map((b) => b.emoji)
-                  .join(' ')}
-              </span>
+        <div className="lb-card-right">
+          <div className={`lb-rank-badge rank-${rank <= 3 ? rank : 'other'} tabular-nums`}>
+            {rank}
+          </div>
+          <div className="lb-avatar-wrap">
+            {entry.photoURL ? (
+              <img src={entry.photoURL} alt={entry.displayName} className="lb-avatar" />
+            ) : (
+              <div className="lb-avatar-fallback">{entry.displayName.slice(0, 1)}</div>
             )}
           </div>
-          <div className="leader-meta">
-            <span dir="ltr" className="bidi-handle">
-              @{entry.username}
-            </span>
+          <div className="lb-identity">
+            <div className="lb-name-row">
+              <span className="lb-display">{entry.displayName}</span>
+              {entry.isCurrentUser && <span className="lb-badge me">אתם</span>}
+              {entry.isSampleRival && <span className="lb-badge bot">יריב</span>}
+              {entry.equippedTitle && (
+                <span className="lb-badge title">{entry.equippedTitle}</span>
+              )}
+              {league && (
+                <span
+                  className="lb-badge league"
+                  style={{ borderColor: league.color, color: league.color }}
+                >
+                  {league.name}
+                </span>
+              )}
+            </div>
+            <div className="lb-handle-row">
+              <span className="lb-handle" dir="ltr">
+                @{entry.username}
+              </span>
+            </div>
           </div>
         </div>
 
-        <div className="leader-score-col">
-          <div className="leader-score">{entry.highScore.toLocaleString('he-IL')}</div>
-          <div className="leader-dist">{entry.bestDistance} מ׳</div>
+        <div className="lb-card-left">
+          <div className="lb-score-block">
+            <div className="lb-score-val tabular-nums">{scoreVal.toLocaleString()}</div>
+            <div className="lb-dist-val tabular-nums">{distVal.toLocaleString()} מ׳</div>
+          </div>
+          {!entry.isCurrentUser && onStartDuel && (
+            <button
+              type="button"
+              className="duel-btn"
+              onClick={() => {
+                onStartDuel({
+                  uid: entry.uid,
+                  username: entry.username,
+                  displayName: entry.displayName,
+                  targetScore: Math.max(120, scoreVal),
+                  targetDistance: Math.max(100, distVal),
+                });
+                onClose();
+              }}
+              title="אתגר לדו-קרב"
+            >
+              <SwordsIcon size={14} />
+              <span>דו-קרב</span>
+            </button>
+          )}
+          {!entry.isCurrentUser && !entry.isSampleRival && (
+            <button
+              type="button"
+              className="lb-remove-btn"
+              onClick={() => void handleRemove(entry.uid)}
+              title="הסר מהרשימה"
+            >
+              ✕
+            </button>
+          )}
         </div>
-
-        {canRemove && (
-          <button
-            type="button"
-            id={`remove-friend-${entry.username}`}
-            className="leader-remove-btn"
-            aria-label={`הסר את ${entry.username}`}
-            onClick={() => void handleRemoveFriend(entry.uid)}
-          >
-            ✕
-          </button>
-        )}
       </div>
     );
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="חברים ושיאים">
-      <div className="modal-card wide" id="friends-modal">
-        <div className="modal-header-row">
-          <h2 className="modal-title">🏆 חברים ושיאים</h2>
-          <button
-            type="button"
-            id="close-friends-btn"
-            className="close-btn"
-            onClick={onClose}
-            aria-label="סגור טבלת שיאים"
-          >
+    <div className="modal-backdrop" dir="rtl" onClick={onClose}>
+      <div
+        className="modal-card friends-modal arcade-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-header">
+          <div>
+            <h2>
+              <span className="inline-icon">
+                <TrophyIcon size={20} color="#FFB800" />
+              </span>
+              תחרויות וחברים
+            </h2>
+            <p className="modal-sub">
+              הקוד שלך: <strong className="code-pill" dir="ltr">{profile.friendCode}</strong>
+              {profile.isGuest && ' · התחברו עם Google לסנכרון חברים אמיתיים'}
+            </p>
+          </div>
+          <button type="button" className="icon-close-btn" onClick={onClose} aria-label="סגור">
             ✕
           </button>
         </div>
 
-        <div className="code-chip-row">
-          <span>קוד ההזמנה שלך:</span>
-          <div className="code-chip-actions">
-            <span className="friend-code-val" id="my-friend-code" dir="ltr">
-              {profile.friendCode}
-            </span>
-            <button
-              type="button"
-              id="copy-friend-code-btn"
-              className="btn-secondary compact"
-              onClick={handleCopyCode}
-            >
-              {copied ? 'הועתק ✓' : 'העתק'}
-            </button>
-          </div>
+        <div className="missions-tabs" role="tablist">
+          <button
+            type="button"
+            className={`shop-tab ${tab === 'alltime' ? 'active' : ''}`}
+            onClick={() => setTab('alltime')}
+          >
+            <UsersIcon size={15} />
+            <span>שיאים וחברים</span>
+          </button>
+          <button
+            type="button"
+            className={`shop-tab ${tab === 'weekly' ? 'active' : ''}`}
+            onClick={() => setTab('weekly')}
+          >
+            <CrownIcon size={15} />
+            <span>טורניר שבועי</span>
+          </button>
+          <button
+            type="button"
+            className={`shop-tab ${tab === 'daily' ? 'active' : ''}`}
+            onClick={() => setTab('daily')}
+          >
+            <CalendarIcon size={15} />
+            <span>האתגר היומי</span>
+          </button>
         </div>
 
-        <form className="friends-search-form" onSubmit={handleAddFriend}>
-          <input
-            type="text"
-            id="friend-search-input"
-            className="friends-input"
-            placeholder="@username או קוד LR-XXXX"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            autoCapitalize="none"
-            autoCorrect="off"
-          />
-          <button type="submit" id="add-friend-btn" className="btn-dock accent-sky compact-btn">
-            הוסף
-          </button>
-        </form>
-
-        {status && <div className={`status-banner ${status.kind}`}>{status.text}</div>}
-
-        {profile.isGuest && (
-          <div className="status-banner info sync-banner">
-            <span>התחברו עם Google כדי לסנכרן שיאים עם חברים אמיתיים!</span>
-            <button
-              type="button"
-              id="friends-google-btn"
-              className="btn-google compact"
-              onClick={() => void onGoogleSignIn()}
-            >
-              <GoogleGIcon />
-              <span>סנכרן</span>
-            </button>
+        {tab === 'weekly' && (
+          <div className="league-banner-card">
+            <div className="league-banner-top">
+              <div>
+                <div className="league-label">הליגה שלך השבוע</div>
+                <div className="league-title" style={{ color: myLeague.color }}>
+                  {myLeague.name}
+                </div>
+              </div>
+              <div className="league-meta">
+                <div className="league-score tabular-nums">
+                  שיא שבועי: {myWeeklyScore.toLocaleString()}
+                </div>
+                <div className="league-timer">מתאפס בעוד {getTimeUntilWeeklyReset()}</div>
+              </div>
+            </div>
+            <div className="league-tiers-strip">
+              {LEAGUE_TIERS.map((tier) => (
+                <div
+                  key={tier.id}
+                  className={`league-pip ${myLeague.id === tier.id ? 'active' : ''}`}
+                  style={{ borderColor: tier.color }}
+                >
+                  <span className="league-pip-name" style={{ color: tier.color }}>
+                    {tier.name.replace('ליגת ', '')}
+                  </span>
+                  <span className="league-pip-min tabular-nums">{tier.minScore}+</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
-        <div className="leaderboard-list" aria-label="השוואת חברים">
-          {loading ? (
-            <div className="modal-subtitle" style={{ padding: 14, textAlign: 'center' }}>
-              טוען את הטבלה מהמזח...
+        {tab === 'daily' && (
+          <div className="daily-challenge-banner">
+            <div>
+              <div className="daily-banner-title">
+                <FlameIcon size={16} color="#FFB800" />
+                <span>מסלול זהה לכולם · {todayKey}</span>
+              </div>
+              <p className="daily-banner-sub">
+                ארד 300מ׳ (+50🪙) · כסף 600מ׳ (+75🪙) · זהב 1,000מ׳ (+100🪙)
+              </p>
             </div>
+            {onStartDailyChallenge && (
+              <button
+                type="button"
+                className="primary-btn small"
+                onClick={() => {
+                  onStartDailyChallenge();
+                  onClose();
+                }}
+              >
+                שחק אתגר יומי
+              </button>
+            )}
+          </div>
+        )}
+
+        <form className="friend-add-form" onSubmit={(e) => void handleAddFriend(e)}>
+          <input
+            type="text"
+            value={queryText}
+            onChange={(e) => setQueryText(e.target.value)}
+            placeholder="הקלידו @username או קוד LR-XXXX"
+            className="text-input dark-input"
+          />
+          <button type="submit" className="primary-btn small" disabled={submitting}>
+            {submitting ? 'מחפש...' : 'הוסף חבר'}
+          </button>
+        </form>
+
+        {feedback && (
+          <div className={`feedback-banner ${feedback.kind}`}>{feedback.text}</div>
+        )}
+
+        <div className="leaderboard-list">
+          {loading ? (
+            <div className="empty-state">טוען טבלת שיאים...</div>
           ) : (
             <>
-              <div className="lb-section-title">החברים שלי ({myFriendsEntries.length})</div>
-              {myFriendsEntries.map((entry, idx) => renderRow(entry, idx + 1))}
+              <div className="lb-section-label">הדירוג שלך והחברים</div>
+              {friendRows.map((entry) => {
+                const overallRank = sortedEntries.findIndex((e) => e.uid === entry.uid) + 1;
+                return renderCard(entry, overallRank);
+              })}
 
-              {suggestedEntries.length > 0 && (
+              {rivalRows.length > 0 && (
                 <>
-                  <div className="lb-section-title">שחקנים מומלצים</div>
-                  {suggestedEntries.map((entry, idx) =>
-                    renderRow(entry, myFriendsEntries.length + idx + 1)
-                  )}
+                  <div className="lb-section-label">יריבי המזח (לדו-קרב והשוואה)</div>
+                  {rivalRows.map((entry) => {
+                    const overallRank = sortedEntries.findIndex((e) => e.uid === entry.uid) + 1;
+                    return renderCard(entry, overallRank);
+                  })}
                 </>
               )}
             </>

@@ -5,10 +5,73 @@ export type ShopCategory =
   | 'upgrade'
   | 'music';
 
-export type OutfitSlot = 'hat' | 'glasses' | 'vest' | 'rod';
-export type CosmeticSlot = OutfitSlot | 'trail' | 'effect' | 'music';
+export type SkinId =
+  | 'skin_default'
+  | 'skin_diver'
+  | 'skin_chef'
+  | 'skin_cyber'
+  | 'skin_banana'
+  | 'skin_king';
+
+export const DEFAULT_SKIN_ID: SkinId = 'skin_default';
+
+export const SKIN_IDS: readonly SkinId[] = [
+  'skin_default',
+  'skin_diver',
+  'skin_chef',
+  'skin_cyber',
+  'skin_banana',
+  'skin_king',
+] as const;
+
+export const SKIN_ASSET_PATHS: Record<SkinId, string> = {
+  skin_default: '/assets/leroy.png',
+  skin_king: '/assets/skins/leroy_king.png',
+  skin_chef: '/assets/skins/leroy_chef.png',
+  skin_cyber: '/assets/skins/leroy_cyber.png',
+  skin_diver: '/assets/skins/leroy_diver.png',
+  skin_banana: '/assets/skins/leroy_banana.png',
+};
+
+export type CosmeticSlot = 'skin' | 'trail' | 'effect' | 'music';
 
 export type EquippedGear = Partial<Record<CosmeticSlot, string>>;
+
+export const LEGACY_OUTFIT_TO_SKIN: Record<string, SkinId> = {
+  hat_crown: 'skin_king',
+  vest_gold: 'skin_king',
+  rod_gold: 'skin_king',
+  vest_hummus: 'skin_chef',
+  vest_cyber: 'skin_cyber',
+  vest_surf: 'skin_cyber',
+  glasses_neon: 'skin_cyber',
+  rod_laser: 'skin_cyber',
+  hat_pro: 'skin_diver',
+  hat_bucket: 'skin_diver',
+  hat_captain: 'skin_diver',
+  glasses_snorkel: 'skin_diver',
+  glasses_shades: 'skin_diver',
+  hat_straw: 'skin_banana',
+  glasses_stars: 'skin_banana',
+  rod_rainbow: 'skin_banana',
+};
+
+export function isSkinId(id: string): id is SkinId {
+  return (
+    id === 'skin_default' ||
+    id === 'skin_diver' ||
+    id === 'skin_chef' ||
+    id === 'skin_cyber' ||
+    id === 'skin_banana' ||
+    id === 'skin_king'
+  );
+}
+
+export function migrateOutfitToSkin(id: string | undefined): SkinId | null {
+  if (!id) return null;
+  if (isSkinId(id)) return id;
+  return LEGACY_OUTFIT_TO_SKIN[id] ?? null;
+}
 
 export type UpgradeId =
   | 'upg_magnet'
@@ -67,6 +130,8 @@ export interface ShopItem {
   badgeEmoji: string;
   accentColor: string;
   isDefaultFree?: boolean;
+  skinId?: SkinId;
+  previewImage?: string;
   bpm?: number;
   genreTag?: string;
   customMp3File?: string;
@@ -98,136 +163,79 @@ export const SHOP_CATEGORIES: ReadonlyArray<{
 ] as const;
 
 export const SHOP_ITEMS: readonly ShopItem[] = [
-  // Outfits & Styles (hats, glasses, vests, rods)
+  // Full-Body Character Skins
   {
-    id: 'hat_pro',
+    id: 'skin_default',
     category: 'outfit',
-    slot: 'hat',
-    name: 'כובע דייג פרו',
-    description: 'כובע טקטי עם תג דייג וסרט זוהר',
-    price: 70,
-    badgeEmoji: '🧢',
+    slot: 'skin',
+    skinId: 'skin_default',
+    previewImage: '/assets/leroy.png',
+    name: 'לירוי קלאסי',
+    description: 'לירוי המקורי עם אפוד הדייגים והחכה האהובה',
+    price: 0,
+    isDefaultFree: true,
+    badgeEmoji: '🎣',
     accentColor: '#0ea5e9',
   },
   {
-    id: 'hat_straw',
+    id: 'skin_chef',
     category: 'outfit',
-    slot: 'hat',
-    name: 'כובע קש טרופי',
-    description: 'סטייל חופים עם סרט אדום נוצץ',
-    price: 110,
-    badgeEmoji: '👒',
-    accentColor: '#f59e0b',
+    slot: 'skin',
+    skinId: 'skin_chef',
+    previewImage: '/assets/skins/leroy_chef.png',
+    name: 'שף החומוס',
+    description: 'כובע שף עם סמל חומוס, סינר "שף לירוי" וכפות עץ לניגוב',
+    price: 450,
+    badgeEmoji: '👨‍🍳',
+    accentColor: '#FFB800',
   },
   {
-    id: 'hat_captain',
+    id: 'skin_diver',
     category: 'outfit',
-    slot: 'hat',
-    name: 'כובע קפטן הנמל',
-    description: 'כובע לבן מהודר עם סמל עוגן זהוב',
-    price: 180,
-    badgeEmoji: '⚓',
-    accentColor: '#0284c7',
+    slot: 'skin',
+    skinId: 'skin_diver',
+    previewImage: '/assets/skins/leroy_diver.png',
+    name: 'צוללן המזח',
+    description: 'מסכת צלילה, מיכל חמצן, סנפירים כתומים וחכה עם כוכב ים',
+    price: 700,
+    badgeEmoji: '🤿',
+    accentColor: '#00D4FF',
   },
   {
-    id: 'hat_crown',
+    id: 'skin_banana',
     category: 'outfit',
-    slot: 'hat',
-    name: 'כתר מלך החומוס',
-    description: 'כתר זהב מלכותי לאגדות מזח אמיתיות',
-    price: 350,
+    slot: 'skin',
+    skinId: 'skin_banana',
+    previewImage: '/assets/skins/leroy_banana.png',
+    name: 'סופר בננה',
+    description: 'גלימה צהובה, מסכה וכובע קליפת בננה עם פיתיון בננה-דג',
+    price: 950,
+    badgeEmoji: '🍌',
+    accentColor: '#FFB800',
+  },
+  {
+    id: 'skin_cyber',
+    category: 'outfit',
+    slot: 'skin',
+    skinId: 'skin_cyber',
+    previewImage: '/assets/skins/leroy_cyber.png',
+    name: 'סייבר הייטק',
+    description: 'ויזור ניאון AR, אפוד סייבר זוהר ותצוגת פרק כף היד',
+    price: 1300,
+    badgeEmoji: '🤖',
+    accentColor: '#00D4FF',
+  },
+  {
+    id: 'skin_king',
+    category: 'outfit',
+    slot: 'skin',
+    skinId: 'skin_king',
+    previewImage: '/assets/skins/leroy_king.png',
+    name: 'כתר ומלכות',
+    description: 'כתר זהב משובץ, גלימה מלכותית, מדליון חומוס וחכת זהב',
+    price: 1800,
     badgeEmoji: '👑',
-    accentColor: '#eab308',
-  },
-  {
-    id: 'glasses_neon',
-    category: 'outfit',
-    slot: 'glasses',
-    name: 'משקפי ניאון סייבר',
-    description: 'ויזור סייבר כחול-ניאון לראייה חדה',
-    price: 85,
-    badgeEmoji: '🥽',
-    accentColor: '#22d3ee',
-  },
-  {
-    id: 'glasses_shades',
-    category: 'outfit',
-    slot: 'glasses',
-    name: 'משקפי שמש מגניבים',
-    description: 'שחור מבריק שמוריד את הסנוור מהמים',
-    price: 75,
-    badgeEmoji: '🕶️',
-    accentColor: '#334155',
-  },
-  {
-    id: 'glasses_stars',
-    category: 'outfit',
-    slot: 'glasses',
-    name: 'משקפי כוכב מסיבה',
-    description: 'לוק כוכבי וורוד-זהב לכל ריצה',
-    price: 230,
-    badgeEmoji: '🤩',
-    accentColor: '#ec4899',
-  },
-  {
-    id: 'vest_cyber',
-    category: 'outfit',
-    slot: 'vest',
-    name: 'אפוד הייטק סייבר',
-    description: 'פסי תאורת ציאן עתידניים על האפוד',
-    price: 140,
-    badgeEmoji: '🦾',
-    accentColor: '#06b6d4',
-  },
-  {
-    id: 'vest_hummus',
-    category: 'outfit',
-    slot: 'vest',
-    name: 'סינר שף חומוס',
-    description: 'סמל קערת החומוס הרשמית של המזח',
-    price: 200,
-    badgeEmoji: '🥣',
-    accentColor: '#d97706',
-  },
-  {
-    id: 'vest_gold',
-    category: 'outfit',
-    slot: 'vest',
-    name: 'אפוד הזהב האגדי',
-    description: 'תפירת זהב מנצנצת עם תג אלופים',
-    price: 320,
-    badgeEmoji: '🏅',
-    accentColor: '#facc15',
-  },
-  {
-    id: 'rod_rainbow',
-    category: 'outfit',
-    slot: 'rod',
-    name: 'חכת הקשת',
-    description: 'פסים צבעוניים שמושכים דגים באוויר',
-    price: 130,
-    badgeEmoji: '🌈',
-    accentColor: '#a855f7',
-  },
-  {
-    id: 'rod_laser',
-    category: 'outfit',
-    slot: 'rod',
-    name: 'חכת לייזר טורקיז',
-    description: 'חכה עתידנית זוהרת באנרגיית ים',
-    price: 220,
-    badgeEmoji: '⚡',
-    accentColor: '#22d3ee',
-  },
-  {
-    id: 'rod_gold',
-    category: 'outfit',
-    slot: 'rod',
-    name: 'חכת הזהב של לירוי',
-    description: 'מצופה זהב מלא עם פיתיון נוצץ',
-    price: 380,
-    badgeEmoji: '🎣',
-    accentColor: '#f59e0b',
+    accentColor: '#FFB800',
   },
 
   // Trails
@@ -237,9 +245,9 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     slot: 'trail',
     name: 'שובל נתזי חומוס',
     description: 'ניצוצות טחינה, חומוס וזהב בריצה',
-    price: 90,
+    price: 250,
     badgeEmoji: '🥣',
-    accentColor: '#f59e0b',
+    accentColor: '#FFB800',
   },
   {
     id: 'trail_banana',
@@ -247,29 +255,29 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     slot: 'trail',
     name: 'שובל ניצוצות בננה',
     description: 'כוכבים זהובים צהובים בכל צעד וקפיצה',
-    price: 140,
+    price: 320,
     badgeEmoji: '🍌',
-    accentColor: '#facc15',
+    accentColor: '#FFB800',
   },
   {
     id: 'trail_cyber',
     category: 'trail',
     slot: 'trail',
     name: 'שובל גריד סייבר',
-    description: 'חלקיקי ציאן ולייזר הייטקיסטיים מאחורי לירוי',
-    price: 210,
+    description: 'חלקיקי אקווה ולייזר הייטקיסטיים מאחורי לירוי',
+    price: 410,
     badgeEmoji: '💠',
-    accentColor: '#22d3ee',
+    accentColor: '#00D4FF',
   },
   {
     id: 'trail_eggplant',
     category: 'trail',
     slot: 'trail',
     name: 'הילת אש חציל',
-    description: 'להבות סגולות-כתומות מטורפות על המזח',
-    price: 290,
+    description: 'להבות להט זהובות-קוראל מטורפות על המזח',
+    price: 500,
     badgeEmoji: '🍆',
-    accentColor: '#a855f7',
+    accentColor: '#FF3B5C',
   },
 
   // Celebratory FX
@@ -279,9 +287,9 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     slot: 'effect',
     name: 'פיצוץ קונפטי',
     description: 'מטח קונפטי צבעוני בכל דג, מגן ו-100 מ׳!',
-    price: 100,
+    price: 260,
     badgeEmoji: '🎊',
-    accentColor: '#ec4899',
+    accentColor: '#FF3B5C',
   },
   {
     id: 'fx_fireworks',
@@ -289,9 +297,9 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     slot: 'effect',
     name: 'זיקוקי מזח',
     description: 'כוכבי זיקוק מנצנצים בתפיסות ובטורבו',
-    price: 210,
+    price: 380,
     badgeEmoji: '🎆',
-    accentColor: '#6366f1',
+    accentColor: '#00D4FF',
   },
   {
     id: 'fx_hummus_party',
@@ -299,9 +307,9 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     slot: 'effect',
     name: 'מסיבת חומוס!',
     description: 'חגיגת גרגירי זהב וקפיצת ניצחון על המזח',
-    price: 300,
+    price: 490,
     badgeEmoji: '🎉',
-    accentColor: '#f59e0b',
+    accentColor: '#FFB800',
   },
 
   // Music Tracks (5 canonical songs with synced funny Hebrew lines)
@@ -317,7 +325,7 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     genreTag: 'Israeli EDM · 128 BPM',
     customMp3File: 'leroy-theme.mp3',
     badgeEmoji: '👑',
-    accentColor: '#22d3ee',
+    accentColor: '#00D4FF',
     lyricLines: [
       'לירוי הרמן רץ על המזח – מלך החומוס והדגים!',
       'בננה בביס אחד, חציל בצד – אף אחד לא עוצר אותו!',
@@ -331,12 +339,12 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     slot: 'music',
     name: 'טראנס החומוס',
     description: 'סגידה לחומוס – טחינה, שמן זית וניגוב בסיבוב על 138 BPM!',
-    price: 150,
+    price: 250,
     bpm: 138,
     genreTag: 'Psytrance · 138 BPM',
     customMp3File: 'hummus-song.mp3',
     badgeEmoji: '🥣',
-    accentColor: '#facc15',
+    accentColor: '#FFB800',
     lyricLines: [
       'ניגוב בסיבוב, טחינה מעל – טראנס החומוס נכנס לפעולה!',
       'שמן זית, פפריקה וחומוס חם – שיא חדש בדרך!',
@@ -350,12 +358,12 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     slot: 'music',
     name: 'טורבו שעועית',
     description: 'גרוב דיסקו וסלאפ-בס פאנקי עם כוח השעועית ובוסט הטורבו!',
-    price: 200,
+    price: 350,
     bpm: 124,
     genreTag: 'Funky Disco · 124 BPM',
     customMp3File: 'beans-song.mp3',
     badgeEmoji: '🥫',
-    accentColor: '#f97316',
+    accentColor: '#FF8A00',
     lyricLines: [
       'שעועית בטורבו – המנוע של המזח!',
       'קצב שעועית, רגליים באוויר – תזהרו מהבוסט!',
@@ -369,12 +377,12 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     slot: 'music',
     name: 'רגאיי הדייגים',
     description: 'רגאיי חופים שמשי עם סקאנק, סטיל-דראם ותפיסת דגים מוזהבים!',
-    price: 250,
+    price: 450,
     bpm: 110,
     genreTag: 'Coastal Reggae · 110 BPM',
     customMp3File: 'fishing-song.mp3',
     badgeEmoji: '🎣',
-    accentColor: '#10b981',
+    accentColor: '#00D4FF',
     lyricLines: [
       'חכה ביד, ים כחול – הדג המוזהב כבר בדרך!',
       'הדייג הכי מהיר באשדוד ובמזח!',
@@ -388,12 +396,12 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     slot: 'music',
     name: 'בננה בביס אחד',
     description: 'אלקטרו טרופי קופצני למהלך האגדי של לירוי – בננה שלמה בביס אחד!',
-    price: 300,
+    price: 550,
     bpm: 132,
     genreTag: 'Tropical Electro · 132 BPM',
     customMp3File: 'banana-song.mp3',
     badgeEmoji: '🍌',
-    accentColor: '#eab308',
+    accentColor: '#FFB800',
     lyricLines: [
       'בננה צהובה – נעלמת בביס אחד!',
       'קליפה מאחור, מטבעות מקדימה – טסים קדימה!',
@@ -403,9 +411,15 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
   },
 ] as const;
 
+export const SKIN_ITEMS: readonly ShopItem[] = SHOP_ITEMS.filter(
+  (item) => item.category === 'outfit'
+);
+
 export const MUSIC_TRACK_ITEMS: readonly ShopItem[] = SHOP_ITEMS.filter(
   (item) => item.category === 'music'
 );
+
+export const UPGRADE_PRICE_CURVE: readonly number[] = [150, 320, 550, 900, 1400];
 
 export const UPGRADE_DEFS: readonly UpgradeDef[] = [
   {
@@ -413,10 +427,10 @@ export const UPGRADE_DEFS: readonly UpgradeDef[] = [
     name: 'מגנט מטבעות קבוע',
     description: 'מושך מטבעות ובננות אוטומטית מהנתיבים שליד לירוי',
     badgeEmoji: '🧲',
-    accentColor: '#22d3ee',
+    accentColor: '#00D4FF',
     maxLevel: 5,
-    basePrice: 80,
-    priceStep: 70,
+    basePrice: 150,
+    priceStep: 170,
     effectPerLevelLabel: (lvl) => (lvl === 0 ? 'כבוי' : `טווח +${lvl * 22}%`),
   },
   {
@@ -424,10 +438,10 @@ export const UPGRADE_DEFS: readonly UpgradeDef[] = [
     name: 'מגן חומוס משופר',
     description: 'מאריך את החסינות אחרי ניגוב מכשול ומכפיל נקודות שבירה',
     badgeEmoji: '🛡️',
-    accentColor: '#f59e0b',
+    accentColor: '#FFB800',
     maxLevel: 5,
-    basePrice: 90,
-    priceStep: 75,
+    basePrice: 150,
+    priceStep: 170,
     effectPerLevelLabel: (lvl) => (lvl === 0 ? 'בסיסי (1.0ש׳)' : `חסינות ${(1 + lvl * 0.35).toFixed(2)}ש׳`),
   },
   {
@@ -435,10 +449,10 @@ export const UPGRADE_DEFS: readonly UpgradeDef[] = [
     name: 'מאיץ ניקוד קבוע',
     description: 'מוסיף בונוס ניקוד קבוע לכל איסוף ולמרחק הריצה',
     badgeEmoji: '🚀',
-    accentColor: '#a855f7',
+    accentColor: '#00D4FF',
     maxLevel: 5,
-    basePrice: 100,
-    priceStep: 85,
+    basePrice: 150,
+    priceStep: 170,
     effectPerLevelLabel: (lvl) => (lvl === 0 ? 'x1.00' : `בונוס +${lvl * 15}%`),
   },
   {
@@ -446,10 +460,10 @@ export const UPGRADE_DEFS: readonly UpgradeDef[] = [
     name: 'מיכל טורבו שעועית',
     description: 'מאריך את משך טורבו השעועית והמגנט המלא',
     badgeEmoji: '💨',
-    accentColor: '#10b981',
+    accentColor: '#FFB800',
     maxLevel: 5,
-    basePrice: 95,
-    priceStep: 80,
+    basePrice: 150,
+    priceStep: 170,
     effectPerLevelLabel: (lvl) => (lvl === 0 ? '3.0 שניות' : `${(3.0 + lvl * 0.25).toFixed(2)} שניות`),
   },
 ] as const;
@@ -469,14 +483,16 @@ export function getUpgradeDef(id: UpgradeId): UpgradeDef | undefined {
 export function getUpgradeNextPrice(id: UpgradeId, currentLevel: number): number | null {
   const def = UPGRADE_BY_ID.get(id);
   if (!def || currentLevel >= def.maxLevel) return null;
-  return def.basePrice + currentLevel * def.priceStep;
+  return UPGRADE_PRICE_CURVE[currentLevel] ?? def.basePrice + currentLevel * def.priceStep;
 }
 
 export function getEquippedBadges(equipped: EquippedGear): Array<{ id: string; emoji: string; name: string }> {
-  const slots: CosmeticSlot[] = ['hat', 'glasses', 'vest', 'rod', 'trail', 'effect', 'music'];
+  const slots: CosmeticSlot[] = ['skin', 'trail', 'effect', 'music'];
   const badges: Array<{ id: string; emoji: string; name: string }> = [];
   for (const slot of slots) {
-    const item = getShopItem(equipped[slot]);
+    const id = equipped[slot];
+    if (slot === 'skin' && (!id || id === DEFAULT_SKIN_ID)) continue;
+    const item = getShopItem(id);
     if (item) {
       badges.push({ id: item.id, emoji: item.badgeEmoji, name: item.name });
     }

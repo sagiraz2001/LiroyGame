@@ -1202,4 +1202,14 @@ export class SoundEngine {
       this.tone(ctx, 'triangle', f, f * 1.01, t + idx * 0.045, 0.25, 0.26, bus);
     });
   }
+
+  public playSeagullSquawk(): void {
+    const ctx = this.getReadyContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const bus = this.getSfxBus(ctx);
+    this.tone(ctx, 'sawtooth', 1120, 1680, t, 0.14, 0.22, bus);
+    this.tone(ctx, 'sawtooth', 1580, 920, t + 0.12, 0.22, 0.20, bus);
+    this.noise(ctx, t + 0.05, 0.24, 'bandpass', 1900, 1200, 0.16, 1.4, bus);
+  }
 }

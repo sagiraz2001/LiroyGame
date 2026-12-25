@@ -5,6 +5,7 @@ interface HUDProps {
   hud: HudSnapshot;
   coinDataUrl: string;
   showLyricsTicker: boolean;
+  isLandscape: boolean;
   onPause: () => void;
   onToggleMute: () => void;
   onToggleMusicMute: () => void;
@@ -61,6 +62,7 @@ export function HUD({
   hud,
   coinDataUrl,
   showLyricsTicker,
+  isLandscape,
   onPause,
   onToggleMute,
   onToggleMusicMute,
@@ -151,7 +153,11 @@ export function HUD({
   const shownRings = activeRings.slice(0, 3);
 
   return (
-    <div className="hud-layer" role="region" aria-label="נתוני משחק">
+    <div
+      className={`hud-layer ${isLandscape ? 'hud-landscape' : ''}`}
+      role="region"
+      aria-label="נתוני משחק"
+    >
       <div className="hud-top-stack">
         <div className="hud-top">
           <div className="hud-score-group">

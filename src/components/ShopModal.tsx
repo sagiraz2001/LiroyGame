@@ -3,15 +3,27 @@ import { drawShopPreviewLeroy } from '../game/animation';
 import { GameAssets } from '../game/assets';
 import {
   CosmeticSlot,
+  DEFAULT_SKIN_ID,
+  getShopItem,
   getUpgradeNextPrice,
+  isSkinId,
   MusicTrackId,
   SHOP_CATEGORIES,
   SHOP_ITEMS,
   ShopCategory,
+  SkinId,
   UPGRADE_DEFS,
   UpgradeId,
 } from '../game/shopCatalog';
 import { PlayerProfile } from '../game/types';
+import {
+  BagIcon,
+  BoltIcon,
+  CrownIcon,
+  MusicOnIcon,
+  SparkleIcon,
+  TrophyIcon,
+} from './Icons';
 
 interface ShopModalProps {
   assets: GameAssets;
@@ -45,13 +57,31 @@ export function ShopModal({
   onClose,
 }: ShopModalProps) {
   const [category, setCategory] = useState<ShopCategory>('outfit');
+  const [previewSkinId, setPreviewSkinId] = useState<SkinId>(() =>
+    isSkinId(profile.equipped.skin ?? '') ? (profile.equipped.skin as SkinId) : DEFAULT_SKIN_ID
+  );
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const equippedRef = useRef(profile.equipped);
+  const previewGear = {
+    ...profile.equipped,
+    skin:
+      category === 'outfit'
+        ? previewSkinId
+        : isSkinId(profile.equipped.skin ?? '')
+          ? profile.equipped.skin
+          : DEFAULT_SKIN_ID,
+  };
+  const equippedRef = useRef(previewGear);
   const assetsRef = useRef(assets);
 
-  equippedRef.current = profile.equipped;
+  equippedRef.current = previewGear;
   assetsRef.current = assets;
+
+  useEffect(() => {
+    if (isSkinId(profile.equipped.skin ?? '')) {
+      setPreviewSkinId(profile.equipped.skin as SkinId);
+    }
+  }, [profile.equipped.skin]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -81,11 +111,16 @@ export function ShopModal({
   }, []);
 
   const filteredItems = SHOP_ITEMS.filter((item) => item.category === category);
+  const previewSkinItem = getShopItem(previewGear.skin ?? DEFAULT_SKIN_ID);
+  const isPreviewSkinEquipped = (profile.equipped.skin ?? DEFAULT_SKIN_ID) === previewGear.skin;
 
   const handleBuy = (itemId: string, name: string) => {
     const res = onBuy(itemId);
     if (res.ok) {
-      setFeedback({ kind: 'success', text: `תתחדש! "${name}" נרכש והופעל ✨` });
+      if (isSkinId(itemId)) {
+        setPreviewSkinId(itemId);
+      }
+      setFeedback({ kind: 'success', text: `תתחדש! "${name}" נרכש והופעל` });
     } else {
       setFeedback({ kind: 'error', text: res.error });
     }
@@ -94,7 +129,7 @@ export function ShopModal({
   const handleUpgrade = (upgradeId: UpgradeId, name: string, nextLevel: number) => {
     const res = onBuyUpgrade(upgradeId);
     if (res.ok) {
-      setFeedback({ kind: 'success', text: `שודרג! "${name}" עלה לרמה ${nextLevel} ⚡` });
+      setFeedback({ kind: 'success', text: `שודרג! "${name}" עלה לרמה ${nextLevel}` });
     } else {
       setFeedback({ kind: 'error', text: res.error });
     }
@@ -104,7 +139,10 @@ export function ShopModal({
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="החנות של לירוי">
       <div className="modal-card wide" id="shop-modal">
         <div className="modal-header-row">
-          <h2 className="modal-title">🛍️ החנות של לירוי</h2>
+          <h2 className="modal-title">
+            <BagIcon />
+            <span>החנות של לירוי</span>
+          </h2>
           <button
             type="button"
             id="close-shop-btn"
@@ -119,13 +157,26 @@ export function ShopModal({
           </button>
         </div>
 
-        <div className="shop-preview-wrap">
-          <canvas ref={canvasRef} className="shop-preview-canvas" id="shop-preview-canvas" />
-          <div className="shop-wallet-chip" id="shop-wallet-balance">
-            <img src={assets.coinDataUrl} alt="" draggable={false} />
-            <span>{profile.coinsBalance.toLocaleString('he-IL')}</span>
+        <div className="shop-body-layout">
+          <div className="shop-preview-col">
+            <div className="shop-preview-wrap">
+              <canvas ref={canvasRef} className="shop-preview-canvas" id="shop-preview-canvas" />
+              <div className="shop-wallet-chip" id="shop-wallet-balance">
+                <img src={assets.coinDataUrl} alt="" draggable={false} />
+                <span>{profile.coinsBalance.toLocaleString('he-IL')}</span>
+              </div>
+              {previewSkinItem && (
+                <div className="shop-preview-label" id="shop-preview-skin-name">
+                  <span>{previewSkinItem.name}</span>
+                  <span className={`shop-preview-badge ${isPreviewSkinEquipped ? 'active' : ''}`}>
+                    {isPreviewSkinEquipped ? 'פעיל' : 'תצוגה'}
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+
+          <div className="shop-catalog-col">
 
         {feedback && <div className={`status-banner ${feedback.kind}`}>{feedback.text}</div>}
 
@@ -143,7 +194,17 @@ export function ShopModal({
                 setFeedback(null);
               }}
             >
-              <span>{cat.emoji}</span>
+              {cat.id === 'outfit' ? (
+                <CrownIcon />
+              ) : cat.id === 'trail' ? (
+                <SparkleIcon />
+              ) : cat.id === 'effect' ? (
+                <TrophyIcon />
+              ) : cat.id === 'upgrade' ? (
+                <BoltIcon />
+              ) : (
+                <MusicOnIcon />
+              )}
               <span>{cat.label}</span>
             </button>
           ))}
@@ -243,20 +304,34 @@ export function ShopModal({
                   ? Boolean(item.isDefaultFree) || profile.ownedTracks.includes(item.id as MusicTrackId)
                   : Boolean(item.isDefaultFree) || profile.ownedItems.includes(item.id);
                 const slot: CosmeticSlot = item.slot ?? (item.category as CosmeticSlot);
+                const isSkin = slot === 'skin';
+                const skinPreviewing = isSkin && previewSkinId === item.id;
                 const equipped = isMusic
                   ? profile.selectedTrack === item.id
-                  : profile.equipped[slot] === item.id;
+                  : isSkin
+                    ? (profile.equipped.skin ?? DEFAULT_SKIN_ID) === item.id
+                    : profile.equipped[slot] === item.id;
                 const canAfford = profile.coinsBalance >= item.price;
                 const isPreviewing = isMusic && previewingTrackId === item.id;
+                const thumbSrc =
+                  isSkin && item.skinId ? assets.skins[item.skinId]?.dataUrl || item.previewImage : undefined;
 
                 return (
                   <div
                     key={item.id}
-                    className={`shop-item-row ${equipped ? 'equipped' : ''}`}
+                    className={`shop-item-row ${equipped ? 'equipped' : ''} ${skinPreviewing ? 'previewing' : ''}`}
                     id={`shop-item-${item.id}`}
+                    onClick={isSkin && item.skinId ? () => setPreviewSkinId(item.skinId!) : undefined}
                   >
-                    <div className="shop-item-badge" style={{ backgroundColor: item.accentColor }}>
-                      {item.badgeEmoji}
+                    <div
+                      className={`shop-item-badge ${thumbSrc ? 'skin-thumb' : ''}`}
+                      style={thumbSrc ? undefined : { backgroundColor: item.accentColor }}
+                    >
+                      {thumbSrc ? (
+                        <img src={thumbSrc} alt={item.name} className="shop-skin-thumb-img" draggable={false} />
+                      ) : (
+                        item.badgeEmoji
+                      )}
                     </div>
                     <div className="shop-item-info">
                       <div className="shop-item-name">
@@ -275,7 +350,7 @@ export function ShopModal({
                       <div className="shop-item-desc">{item.description}</div>
                     </div>
 
-                    <div className="shop-row-actions">
+                    <div className="shop-row-actions" onClick={(e) => e.stopPropagation()}>
                       {isMusic && (
                         <button
                           type="button"
@@ -313,7 +388,7 @@ export function ShopModal({
                           <span>{item.price}</span>
                         </button>
                       ) : equipped ? (
-                        isMusic ? (
+                        isMusic || isSkin ? (
                           <span className="shop-active-pill">פעיל ✓</span>
                         ) : (
                           <button
@@ -330,7 +405,10 @@ export function ShopModal({
                           type="button"
                           id={`equip-${item.id}`}
                           className="shop-action-btn equip"
-                          onClick={() => onToggleEquip(item.id)}
+                          onClick={() => {
+                            if (isSkin && item.skinId) setPreviewSkinId(item.skinId);
+                            onToggleEquip(item.id);
+                          }}
                         >
                           {isMusic ? 'בחר שיר' : 'הלבש'}
                         </button>
@@ -339,6 +417,8 @@ export function ShopModal({
                   </div>
                 );
               })}
+        </div>
+          </div>
         </div>
       </div>
     </div>

@@ -1,4 +1,10 @@
 import { COLLECTIBLE_ORDER, CollectibleKind, SliceBound, AssetsSummary } from './types';
+import {
+  DEFAULT_SKIN_ID,
+  SKIN_ASSET_PATHS,
+  SKIN_IDS,
+  type SkinId,
+} from './shopCatalog';
 
 export interface LeroySpriteSheet {
   image: HTMLCanvasElement;
@@ -18,6 +24,15 @@ export interface LeroyRig {
   spriteSheet?: LeroySpriteSheet;
 }
 
+export interface SkinSprite {
+  canvas: HTMLCanvasElement;
+  width: number;
+  height: number;
+  anchorX: number;
+  fromFile: boolean;
+  dataUrl: string;
+}
+
 export interface GameAssets {
   loaded: boolean;
   splashUrl: string;
@@ -25,6 +40,7 @@ export interface GameAssets {
   leroy: HTMLCanvasElement;
   leroyRig: LeroyRig;
   leroyFromFile: boolean;
+  skins: Record<SkinId, SkinSprite>;
   items: Record<CollectibleKind, HTMLCanvasElement>;
   itemDataUrls: Record<CollectibleKind, string>;
   coinSprite: HTMLCanvasElement;
@@ -669,6 +685,26 @@ function buildFallbackItemsWithBounds(): {
   return { items, bounds };
 }
 
+function cropSkinAligned(rawCanvas: HTMLCanvasElement): {
+  canvas: HTMLCanvasElement;
+  anchorX: number;
+} {
+  ensureTransparency(rawCanvas);
+  if (rawCanvas.width === 1024 && rawCanvas.height === 1024) {
+    const sx = 48;
+    const sy = 24;
+    const sw = 864;
+    const sh = 968;
+    const out = createCanvas(sw, sh);
+    const outCtx = out.getContext('2d');
+    if (outCtx) {
+      outCtx.drawImage(rawCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    }
+    return { canvas: out, anchorX: 0.5405 };
+  }
+  return { canvas: cropTight(rawCanvas, 6, 12), anchorX: 0.5 };
+}
+
 export function createPlaceholderAssets(): GameAssets {
   const fallback = buildFallbackItemsWithBounds();
   const itemDataUrls = {} as Record<CollectibleKind, string>;
@@ -677,6 +713,17 @@ export function createPlaceholderAssets(): GameAssets {
   }
   const coinSprite = createCoinSprite();
   const leroy = createFallbackLeroy();
+  const skins = {} as Record<SkinId, SkinSprite>;
+  for (const skinId of SKIN_IDS) {
+    skins[skinId] = {
+      canvas: leroy,
+      width: leroy.width,
+      height: leroy.height,
+      anchorX: 0.5,
+      fromFile: false,
+      dataUrl: SKIN_ASSET_PATHS[skinId],
+    };
+  }
   return {
     loaded: false,
     splashUrl: '/assets/splash.png',
@@ -684,6 +731,7 @@ export function createPlaceholderAssets(): GameAssets {
     leroy,
     leroyRig: buildLeroyRig(leroy, true),
     leroyFromFile: false,
+    skins,
     items: fallback.items,
     itemDataUrls,
     coinSprite,
@@ -698,33 +746,74 @@ export async function loadGameAssets(options?: LoadAssetsOptions): Promise<GameA
 
   const tasks: Array<Promise<HTMLImageElement>> = [
     loadImage('/assets/splash.png'),
-    loadImage('/assets/leroy.png'),
     loadImage('/assets/items-sheet.png'),
+    ...SKIN_IDS.map((id) => loadImage(SKIN_ASSET_PATHS[id])),
   ];
   if (options?.spriteSheetUrl) {
     tasks.push(loadImage(options.spriteSheetUrl));
   }
 
   const results = await Promise.allSettled(tasks);
-  const [splashRes, leroyRes, sheetRes, optSheetRes] = results;
+  const splashRes = results[0];
+  const sheetRes = results[1];
+  const skinResults = results.slice(2, 2 + SKIN_IDS.length);
+  const optSheetRes = options?.spriteSheetUrl ? results[2 + SKIN_IDS.length] : undefined;
 
   if (splashRes.status === 'fulfilled') {
     assets.splashLoaded = true;
   }
 
-  if (leroyRes.status === 'fulfilled') {
-    const img = leroyRes.value;
+  // First process default skin, then non-default skins (falling back to default if any fails)
+  const defaultIdx = SKIN_IDS.indexOf(DEFAULT_SKIN_ID);
+  const defaultRes = skinResults[defaultIdx];
+  if (defaultRes && defaultRes.status === 'fulfilled') {
+    const img = defaultRes.value;
     const rawCanvas = createCanvas(img.naturalWidth || img.width, img.naturalHeight || img.height);
     const ctx = rawCanvas.getContext('2d');
     if (ctx) {
       ctx.drawImage(img, 0, 0);
-      ensureTransparency(rawCanvas);
-      const cropped = cropTight(rawCanvas, 6, 12);
-      assets.leroy = cropped;
-      assets.leroyRig = buildLeroyRig(cropped, false);
+      const { canvas: aligned, anchorX } = cropSkinAligned(rawCanvas);
+      assets.skins.skin_default = {
+        canvas: aligned,
+        width: aligned.width,
+        height: aligned.height,
+        anchorX,
+        fromFile: true,
+        dataUrl: SKIN_ASSET_PATHS.skin_default,
+      };
+      assets.leroy = aligned;
+      assets.leroyRig = buildLeroyRig(aligned, false);
       assets.leroyFromFile = true;
     }
   }
+
+  SKIN_IDS.forEach((skinId, idx) => {
+    if (skinId === DEFAULT_SKIN_ID) return;
+    const res = skinResults[idx];
+    if (res && res.status === 'fulfilled') {
+      const img = res.value;
+      const rawCanvas = createCanvas(img.naturalWidth || img.width, img.naturalHeight || img.height);
+      const ctx = rawCanvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0);
+        const { canvas: aligned, anchorX } = cropSkinAligned(rawCanvas);
+        assets.skins[skinId] = {
+          canvas: aligned,
+          width: aligned.width,
+          height: aligned.height,
+          anchorX,
+          fromFile: true,
+          dataUrl: SKIN_ASSET_PATHS[skinId],
+        };
+        return;
+      }
+    }
+    assets.skins[skinId] = {
+      ...assets.skins.skin_default,
+      fromFile: false,
+      dataUrl: SKIN_ASSET_PATHS[skinId],
+    };
+  });
 
   if (optSheetRes && optSheetRes.status === 'fulfilled' && options?.spriteSheetFrames) {
     const sImg = optSheetRes.value;
@@ -758,6 +847,7 @@ export async function loadGameAssets(options?: LoadAssetsOptions): Promise<GameA
 }
 
 export function getAssetsSummary(assets: GameAssets): AssetsSummary {
+  const loadedSkins = SKIN_IDS.filter((id) => assets.skins[id]?.fromFile);
   return {
     loaded: assets.loaded,
     splashLoaded: assets.splashLoaded,
@@ -765,6 +855,7 @@ export function getAssetsSummary(assets: GameAssets): AssetsSummary {
     itemsFromFile: assets.itemsFromFile,
     leroySize: { w: assets.leroy.width, h: assets.leroy.height },
     hasRigLayers: assets.leroyRig.hasLayers,
+    loadedSkins,
     sliceBounds: assets.sliceBounds,
   };
 }

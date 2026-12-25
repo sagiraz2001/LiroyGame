@@ -1,5 +1,96 @@
 import { AudioDiagnostics } from './audio';
-import { EquippedGear, MusicTrackId, UpgradeLevels } from './shopCatalog';
+import { EquippedGear, MusicTrackId, SkinId, UpgradeLevels } from './shopCatalog';
+
+export type CameraZoomMode = 'compact' | 'normal';
+
+export type RunMode = 'normal' | 'daily_challenge' | 'duel';
+
+export type DeathHazardKind = 'low' | 'high' | 'full' | 'seagull';
+
+export interface DuelTarget {
+  uid: string;
+  username: string;
+  displayName: string;
+  targetScore: number;
+  targetDistance: number;
+}
+
+export interface GhostSample {
+  d: number;
+  l: number;
+  y: number;
+  s: boolean;
+}
+
+export interface RunStats {
+  score: number;
+  distance: number;
+  highScore: number;
+  bestDistance: number;
+  isNewHighScore: boolean;
+  coinsEarned: number;
+  totalCoins: number;
+  maxCombo: number;
+  obstaclesSmashed: number;
+  obstaclesJumped: number;
+  nearMisses?: number;
+  feverCount?: number;
+  seagullsSurvived?: number;
+  revivedUsed?: boolean;
+  killedBy?: DeathHazardKind;
+  mode?: RunMode;
+  duelWon?: boolean;
+  duelTargetName?: string;
+  xpEarned?: number;
+  counts: Record<CollectibleKind, number>;
+}
+
+export interface HudSnapshot {
+  phase: GamePhase;
+  mode: RunMode;
+  score: number;
+  distance: number;
+  highScore: number;
+  coinsEarned: number;
+  totalCoins: number;
+  speedMetersPerSec: number;
+  difficultyPhase: DifficultyPhase;
+  comboCount: number;
+  multiplier: number;
+  hasShield: boolean;
+  invulnRemaining: number;
+  magnetLevel: number;
+  turboCharge: number;
+  turboActive: boolean;
+  turboRemainingRatio: number;
+  feverProgress: number; // 0..1
+  feverActive: boolean;
+  feverRemainingRatio: number;
+  goldenRushActive: boolean;
+  goldenRushRemainingRatio: number;
+  seagullActive: boolean;
+  seagullWarningLane: Lane | null;
+  hoverRemainingRatio: number;
+  giantBananaRemainingRatio: number;
+  magnetRemainingRatio: number;
+  tutorialPrompt: string | null;
+  rivalName: string | null;
+  rivalRemainingMeters: number | null;
+  duelTargetScore: number | null;
+  beatPulse: number; // 0..1
+  reviveTimeLeft: number; // seconds left during 'revive' phase
+  muted: boolean;
+  musicMuted: boolean;
+  activeTrack: MusicTrackId;
+  currentLyric: string | null;
+  boostExpiring: boolean;
+  boostCooldownActive: boolean;
+  eventBanner: string | null;
+  scoreDeltaPopup: number;
+  coinDeltaPopup: number;
+  floatingTextCount?: number;
+  stats: RunStats;
+}
 
 export type Lane = -1 | 0 | 1;
 
@@ -142,63 +233,6 @@ export interface SeagullEntity {
   scale: number;
 }
 
-export interface RunStats {
-  score: number;
-  distance: number;
-  highScore: number;
-  bestDistance: number;
-  isNewHighScore: boolean;
-  coinsEarned: number;
-  totalCoins: number;
-  maxCombo: number;
-  obstaclesSmashed: number;
-  obstaclesJumped: number;
-  counts: Record<CollectibleKind, number>;
-}
-
-export interface HudSnapshot {
-  phase: GamePhase;
-  score: number;
-  distance: number;
-  highScore: number;
-  coinsEarned: number;
-  totalCoins: number;
-  speedMetersPerSec: number;
-  difficultyPhase: DifficultyPhase;
-  comboCount: number;
-  multiplier: number;
-  hasShield: boolean;
-  invulnRemaining: number;
-  magnetLevel: number;
-  turboCharge: number;
-  turboActive: boolean;
-  turboRemainingRatio: number;
-  feverProgress: number; // 0..1
-  feverActive: boolean;
-  feverRemainingRatio: number;
-  goldenRushActive: boolean;
-  goldenRushRemainingRatio: number;
-  hoverRemainingRatio: number;
-  giantBananaRemainingRatio: number;
-  magnetRemainingRatio: number;
-  tutorialPrompt: string | null;
-  rivalName: string | null;
-  rivalRemainingMeters: number | null;
-  beatPulse: number; // 0..1
-  reviveTimeLeft: number; // seconds left during 'revive' phase
-  muted: boolean;
-  musicMuted: boolean;
-  activeTrack: MusicTrackId;
-  currentLyric: string | null;
-  boostExpiring: boolean;
-  boostCooldownActive: boolean;
-  eventBanner: string | null;
-  scoreDeltaPopup: number;
-  coinDeltaPopup: number;
-  floatingTextCount?: number;
-  stats: RunStats;
-}
-
 export interface SliceBound {
   kind: CollectibleKind;
   x: number;
@@ -214,6 +248,7 @@ export interface AssetsSummary {
   itemsFromFile: boolean;
   leroySize: { w: number; h: number };
   hasRigLayers: boolean;
+  loadedSkins?: SkinId[];
   sliceBounds: SliceBound[];
 }
 
@@ -262,7 +297,8 @@ export type DailyMissionKind =
   | 'jump_obstacles'
   | 'reach_distance'
   | 'collect_coins'
-  | 'catch_fish';
+  | 'catch_fish'
+  | 'near_misses';
 
 export interface DailyMission {
   id: string;
@@ -271,12 +307,56 @@ export interface DailyMission {
   target: number;
   progress: number;
   rewardCoins: number;
+  rewardXp?: number;
   claimed: boolean;
 }
 
 export interface DailyMissionsState {
   dateKey: string; // YYYY-MM-DD local date
   missions: DailyMission[];
+}
+
+export type WeeklyMissionKind =
+  | 'weekly_distance'
+  | 'weekly_fish'
+  | 'weekly_fever'
+  | 'weekly_coins';
+
+export interface WeeklyMission {
+  id: string;
+  kind: WeeklyMissionKind;
+  title: string;
+  target: number;
+  progress: number;
+  rewardCoins: number;
+  rewardXp: number;
+  claimed: boolean;
+}
+
+export interface WeeklyMissionsState {
+  weekKey: string;
+  missions: WeeklyMission[];
+}
+
+export interface CareerStats {
+  totalRuns: number;
+  totalDistance: number;
+  totalScore: number;
+  totalCoinsEarned: number;
+  totalHummus: number;
+  totalBananas: number;
+  totalEggplants: number;
+  totalBeans: number;
+  totalFish: number;
+  totalNearMisses: number;
+  totalFever: number;
+  seagullsSurvived: number;
+  duelsPlayed: number;
+  duelsWon: number;
+  dailyChallengesCompleted: number;
+  weeklyChallengesCompleted: number;
+  totalRevives: number;
+  deathsByObstacle: Record<DeathHazardKind, number>;
 }
 
 export interface DailyStreakState {
@@ -297,10 +377,13 @@ export interface PlayerProfile {
   highScore: number;
   bestDistance: number;
   coinsBalance: number;
+  xp?: number;
+  equippedTitle?: string | null;
   ownedItems: string[];
   equipped: EquippedGear;
   upgrades: UpgradeLevels;
   dailyMissions?: DailyMissionsState;
+  weeklyMissions?: WeeklyMissionsState;
   dailyStreak?: DailyStreakState;
   pendingFreeShield?: boolean;
   musicShuffle?: boolean;
@@ -308,12 +391,21 @@ export interface PlayerProfile {
   selectedTrack: MusicTrackId;
   shuffleTracks: boolean;
   showLyricsTicker: boolean;
+  showGhost?: boolean;
   pendingChests?: number;
   runsCompleted?: number;
   reviveTokens?: number;
   totalHummus?: number;
   totalFish?: number;
   unlockedAchievements?: string[];
+  claimedAchievementTiers?: Record<string, number>;
+  weeklyBestScore?: number;
+  weeklyKey?: string;
+  dailyChallengeDate?: string;
+  dailyChallengeScore?: number;
+  dailyChallengeDistance?: number;
+  dailyChallengeRewardDate?: string;
+  stats?: CareerStats;
   friends: string[]; // friend UIDs (or local handles in guest mode)
   lastUpdated: number;
 }
@@ -325,6 +417,13 @@ export interface FriendLeaderboardEntry {
   photoURL: string | null;
   highScore: number;
   bestDistance: number;
+  xp?: number;
+  equippedTitle?: string | null;
+  weeklyBestScore?: number;
+  weeklyKey?: string;
+  dailyChallengeDate?: string;
+  dailyChallengeScore?: number;
+  dailyChallengeDistance?: number;
   equipped: EquippedGear;
   isCurrentUser: boolean;
   isSampleRival?: boolean;
@@ -357,12 +456,22 @@ export interface LiroyDebugHandle {
     turboCharge: number;
     turboTimer: number;
   };
+  viewport?: {
+    width: number;
+    height: number;
+    isLandscape: boolean;
+    viewportScale: number;
+    cameraZoom: CameraZoomMode;
+    leroyHeightPx: number;
+    forwardVisibilityRatio: number;
+  };
   obstacleCount: number;
   collectibleCount: number;
   triggerAction: (action: InputAction) => void;
   forcePowerup: (kind: 'shield' | 'turbo' | 'crash') => void;
   addTestCoins: (amount: number) => void;
   setMuted: (muted: boolean) => void;
+  setCameraZoom?: (mode: CameraZoomMode) => void;
 }
 
 declare global {

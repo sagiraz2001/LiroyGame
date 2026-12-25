@@ -1,11 +1,29 @@
 import { PlayerProfile } from '../game/types';
-import { GoogleGIcon, MusicOffIcon, MusicOnIcon, PlayIcon, SoundOffIcon, SoundOnIcon } from './Icons';
+import { getRankInfo } from '../services/rankService';
+import {
+  BagIcon,
+  CalendarIcon,
+  ChestIcon,
+  CrownIcon,
+  GiftIcon,
+  GoogleGIcon,
+  MusicOffIcon,
+  MusicOnIcon,
+  PlayIcon,
+  RotatePhoneIcon,
+  SoundOffIcon,
+  SoundOnIcon,
+  TargetIcon,
+  TrophyIcon,
+} from './Icons';
 
 interface StartScreenProps {
   coinDataUrl: string;
   profile: PlayerProfile;
   muted: boolean;
   musicMuted: boolean;
+  isLandscape: boolean;
+  isOffline?: boolean;
   hasClaimableMissions: boolean;
   canClaimDaily: boolean;
   pendingChests: number;
@@ -14,7 +32,9 @@ interface StartScreenProps {
   onTriggerInstall: () => void;
   onDismissInstallHint: () => void;
   onStart: () => void;
+  onStartDailyChallenge?: () => void;
   onReplayTutorial: () => void;
+  onToggleOrientation: () => void;
   onOpenShop: () => void;
   onOpenFriends: () => void;
   onOpenMissions: () => void;
@@ -31,6 +51,8 @@ export function StartScreen({
   profile,
   muted,
   musicMuted,
+  isLandscape,
+  isOffline = false,
   hasClaimableMissions,
   canClaimDaily,
   pendingChests,
@@ -39,7 +61,9 @@ export function StartScreen({
   onTriggerInstall,
   onDismissInstallHint,
   onStart,
+  onStartDailyChallenge,
   onReplayTutorial,
+  onToggleOrientation,
   onOpenShop,
   onOpenFriends,
   onOpenMissions,
@@ -109,6 +133,17 @@ export function StartScreen({
 
             <button
               type="button"
+              id="toggle-orientation-btn"
+              className={`icon-btn ${isLandscape ? 'active-accent' : ''}`}
+              onClick={onToggleOrientation}
+              aria-label={isLandscape ? 'מצב אורך' : 'מצב רוחב'}
+              title={isLandscape ? 'סובב לאורך' : 'סובב לרוחב'}
+            >
+              <RotatePhoneIcon />
+            </button>
+
+            <button
+              type="button"
               id="replay-tutorial-btn"
               className="icon-btn"
               onClick={onReplayTutorial}
@@ -165,25 +200,67 @@ export function StartScreen({
           </div>
         )}
 
+        {isOffline && (
+          <div className="offline-pill" role="status">
+            מצב אוף-ליין — הנתונים יסתנכרנו בחיבור הבא
+          </div>
+        )}
+
         <div className="hero-title-banner">
           <h1 className="game-title">לירוי ראן: מרוץ החומוס והדגים</h1>
-          <div className="highscore-inline-chip" id="start-highscore">
-            🏆 שיא: {profile.highScore.toLocaleString('he-IL')} · {profile.bestDistance} מ׳
+          <div className="hero-chips-row">
+            <div className="highscore-inline-chip" id="start-highscore">
+              <TrophyIcon />
+              <span className="tabular-nums">
+                שיא: {profile.highScore.toLocaleString('he-IL')} · {profile.bestDistance} מ׳
+              </span>
+            </div>
+            {(() => {
+              const rank = getRankInfo(profile.xp ?? 0);
+              return (
+                <button
+                  type="button"
+                  className="rank-inline-chip"
+                  onClick={onOpenProfile}
+                  style={{ borderColor: rank.badgeColor }}
+                >
+                  <CrownIcon size={14} color={rank.badgeColor} />
+                  <span>
+                    דרגה {rank.tier} · {rank.title}
+                  </span>
+                </button>
+              );
+            })()}
           </div>
         </div>
       </div>
 
       {/* Bottom Thumb-Friendly Action Zone leaving live pier & Leroy unobstructed in the center */}
       <div className="start-bottom-zone">
-        <button
-          type="button"
-          id="start-run-btn"
-          className="btn-primary start-cta"
-          onClick={onStart}
-        >
-          <PlayIcon />
-          <span>התחל ריצה</span>
-        </button>
+        <div className="start-cta-row">
+          <button
+            type="button"
+            id="start-run-btn"
+            className="btn-primary start-cta"
+            onClick={onStart}
+          >
+            <PlayIcon />
+            <span>התחל ריצה</span>
+          </button>
+
+          {onStartDailyChallenge && (
+            <button
+              type="button"
+              id="start-daily-challenge-btn"
+              className="btn-daily-challenge"
+              onClick={onStartDailyChallenge}
+              title="אתגר יומי — מסלול זהה לכולם!"
+            >
+              <CalendarIcon size={17} color="#00D4FF" />
+              <span>אתגר יומי</span>
+            </button>
+          )}
+        </div>
 
         <div className="start-dock four-col">
           <button
@@ -192,17 +269,17 @@ export function StartScreen({
             className="btn-dock accent-gold"
             onClick={onOpenShop}
           >
-            <span aria-hidden="true">🛍️</span>
+            <BagIcon />
             <span>חנות</span>
           </button>
 
           <button
             type="button"
             id="open-missions-btn"
-            className="btn-dock accent-violet"
+            className="btn-dock accent-sky"
             onClick={onOpenMissions}
           >
-            <span aria-hidden="true">🎯</span>
+            <TargetIcon />
             <span>משימות</span>
             {hasClaimableMissions && <span className="dock-notify-dot" aria-label="יש פרס לאיסוף" />}
           </button>
@@ -213,8 +290,8 @@ export function StartScreen({
             className="btn-dock accent-sky"
             onClick={onOpenFriends}
           >
-            <span aria-hidden="true">🏆</span>
-            <span>חברים</span>
+            <TrophyIcon />
+            <span>תחרויות</span>
           </button>
 
           <button
@@ -223,16 +300,16 @@ export function StartScreen({
             className={`btn-dock ${pendingChests > 0 ? 'accent-gold' : 'accent-sky'}`}
             onClick={pendingChests > 0 ? onOpenChest : onOpenDailyReward}
           >
-            <span aria-hidden="true">{pendingChests > 0 ? '🧰' : '🎁'}</span>
+            {pendingChests > 0 ? <ChestIcon /> : <GiftIcon />}
             <span>{pendingChests > 0 ? `תיבה (${pendingChests})` : 'יומי'}</span>
             {hasRewardReady && <span className="dock-notify-dot" />}
           </button>
         </div>
 
         <div className="controls-strip" aria-hidden="true">
-          <span>📱 החלקה לצדדים • קפיצה • החלקה למטה</span>
+          <span>החלקה לצדדים • קפיצה • החלקה למטה</span>
           <span className="controls-desktop-only">•</span>
-          <span className="controls-desktop-only">⌨️ חצים / WASD / רווח</span>
+          <span className="controls-desktop-only">חצים / WASD / רווח</span>
         </div>
       </div>
     </section>

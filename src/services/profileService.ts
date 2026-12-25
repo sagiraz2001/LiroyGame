@@ -18,10 +18,12 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  DEFAULT_SKIN_ID,
   DEFAULT_TRACK_ID,
   getShopItem,
   getUpgradeDef,
   getUpgradeNextPrice,
+  migrateOutfitToSkin,
   migrateTrackId,
   type CosmeticSlot,
   type EquippedGear,
@@ -29,20 +31,121 @@ import {
   type UpgradeId,
   type UpgradeLevels,
 } from '../game/shopCatalog';
-import type { FriendLeaderboardEntry, PlayerProfile, RunStats } from '../game/types';
+import {
+  type CareerStats,
+  type DeathHazardKind,
+  type FriendLeaderboardEntry,
+  type PlayerProfile,
+  type RunStats,
+} from '../game/types';
 import { auth, db, googleProvider, isFirebaseConfigured } from '../firebase';
 import {
   applyRunToMissions,
+  applyRunToWeeklyMissions,
   claimMissionInProfile,
+  claimWeeklyMissionInProfile,
+  ensureCurrentWeeklyMissions,
   ensureTodayMissions,
 } from './missionsService';
-import { evaluateAchievements } from './achievementsService';
+import { type AchievementId, claimAchievementTier, evaluateAchievements } from './achievementsService';
 import { applyDailyRewardClaim } from './dailyRewardService';
+import { computeRunXp, getIsoWeekKey, getRankInfo } from './rankService';
 
 const PROFILE_STORAGE_KEY = 'liroy_run_profile_v2';
 const LEGACY_HIGH_SCORE_KEY = 'liroy_run_highscore';
 const LOCAL_FRIENDS_KEY = 'liroy_run_local_friends_v1';
 const REDIRECT_PENDING_KEY = 'liroy_auth_redirect_pending';
+
+const EMPTY_CAREER_STATS: CareerStats = {
+  totalRuns: 0,
+  totalDistance: 0,
+  totalScore: 0,
+  totalCoinsEarned: 0,
+  totalHummus: 0,
+  totalBananas: 0,
+  totalEggplants: 0,
+  totalBeans: 0,
+  totalFish: 0,
+  totalNearMisses: 0,
+  totalFever: 0,
+  seagullsSurvived: 0,
+  duelsPlayed: 0,
+  duelsWon: 0,
+  dailyChallengesCompleted: 0,
+  weeklyChallengesCompleted: 0,
+  totalRevives: 0,
+  deathsByObstacle: { low: 0, high: 0, full: 0, seagull: 0 },
+};
+
+export function getTodayDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function sanitizeCareerStats(raw: unknown): CareerStats {
+  const src = raw && typeof raw === 'object' ? (raw as Partial<CareerStats>) : {};
+  const deaths = (src.deathsByObstacle && typeof src.deathsByObstacle === 'object'
+    ? src.deathsByObstacle
+    : {}) as Partial<Record<DeathHazardKind, number>>;
+  return {
+    totalRuns: Math.max(0, Number(src.totalRuns) || 0),
+    totalDistance: Math.max(0, Number(src.totalDistance) || 0),
+    totalScore: Math.max(0, Number(src.totalScore) || 0),
+    totalCoinsEarned: Math.max(0, Number(src.totalCoinsEarned) || 0),
+    totalHummus: Math.max(0, Number(src.totalHummus) || 0),
+    totalBananas: Math.max(0, Number(src.totalBananas) || 0),
+    totalEggplants: Math.max(0, Number(src.totalEggplants) || 0),
+    totalBeans: Math.max(0, Number(src.totalBeans) || 0),
+    totalFish: Math.max(0, Number(src.totalFish) || 0),
+    totalNearMisses: Math.max(0, Number(src.totalNearMisses) || 0),
+    totalFever: Math.max(0, Number(src.totalFever) || 0),
+    seagullsSurvived: Math.max(0, Number(src.seagullsSurvived) || 0),
+    duelsPlayed: Math.max(0, Number(src.duelsPlayed) || 0),
+    duelsWon: Math.max(0, Number(src.duelsWon) || 0),
+    dailyChallengesCompleted: Math.max(0, Number(src.dailyChallengesCompleted) || 0),
+    weeklyChallengesCompleted: Math.max(0, Number(src.weeklyChallengesCompleted) || 0),
+    totalRevives: Math.max(0, Number(src.totalRevives) || 0),
+    deathsByObstacle: {
+      low: Math.max(0, Number(deaths.low) || 0),
+      high: Math.max(0, Number(deaths.high) || 0),
+      full: Math.max(0, Number(deaths.full) || 0),
+      seagull: Math.max(0, Number(deaths.seagull) || 0),
+    },
+  };
+}
+
+function mergeCareerStats(a?: CareerStats, b?: CareerStats): CareerStats {
+  const sa = sanitizeCareerStats(a ?? EMPTY_CAREER_STATS);
+  const sb = sanitizeCareerStats(b ?? EMPTY_CAREER_STATS);
+  return {
+    totalRuns: Math.max(sa.totalRuns, sb.totalRuns),
+    totalDistance: Math.max(sa.totalDistance, sb.totalDistance),
+    totalScore: Math.max(sa.totalScore, sb.totalScore),
+    totalCoinsEarned: Math.max(sa.totalCoinsEarned, sb.totalCoinsEarned),
+    totalHummus: Math.max(sa.totalHummus, sb.totalHummus),
+    totalBananas: Math.max(sa.totalBananas, sb.totalBananas),
+    totalEggplants: Math.max(sa.totalEggplants, sb.totalEggplants),
+    totalBeans: Math.max(sa.totalBeans, sb.totalBeans),
+    totalFish: Math.max(sa.totalFish, sb.totalFish),
+    totalNearMisses: Math.max(sa.totalNearMisses, sb.totalNearMisses),
+    totalFever: Math.max(sa.totalFever, sb.totalFever),
+    seagullsSurvived: Math.max(sa.seagullsSurvived, sb.seagullsSurvived),
+    duelsPlayed: Math.max(sa.duelsPlayed, sb.duelsPlayed),
+    duelsWon: Math.max(sa.duelsWon, sb.duelsWon),
+    dailyChallengesCompleted: Math.max(sa.dailyChallengesCompleted, sb.dailyChallengesCompleted),
+    weeklyChallengesCompleted: Math.max(sa.weeklyChallengesCompleted, sb.weeklyChallengesCompleted),
+    totalRevives: Math.max(sa.totalRevives, sb.totalRevives),
+    deathsByObstacle: {
+      low: Math.max(sa.deathsByObstacle.low, sb.deathsByObstacle.low),
+      high: Math.max(sa.deathsByObstacle.high, sb.deathsByObstacle.high),
+      full: Math.max(sa.deathsByObstacle.full, sb.deathsByObstacle.full),
+      seagull: Math.max(sa.deathsByObstacle.seagull, sb.deathsByObstacle.seagull),
+    },
+  };
+}
 
 const SAMPLE_PIER_RIVALS: ReadonlyArray<FriendLeaderboardEntry> = [
   {
@@ -52,7 +155,7 @@ const SAMPLE_PIER_RIVALS: ReadonlyArray<FriendLeaderboardEntry> = [
     photoURL: null,
     highScore: 980,
     bestDistance: 460,
-    equipped: { hat: 'hat_captain', glasses: 'glasses_shades', rod: 'rod_gold' },
+    equipped: { skin: 'skin_king', trail: 'trail_cyber' },
     isCurrentUser: false,
     isSampleRival: true,
   },
@@ -63,7 +166,7 @@ const SAMPLE_PIER_RIVALS: ReadonlyArray<FriendLeaderboardEntry> = [
     photoURL: null,
     highScore: 640,
     bestDistance: 315,
-    equipped: { hat: 'hat_straw', vest: 'vest_hummus', trail: 'trail_hummus' },
+    equipped: { skin: 'skin_chef', trail: 'trail_hummus' },
     isCurrentUser: false,
     isSampleRival: true,
   },
@@ -74,21 +177,13 @@ const SAMPLE_PIER_RIVALS: ReadonlyArray<FriendLeaderboardEntry> = [
     photoURL: null,
     highScore: 390,
     bestDistance: 195,
-    equipped: { glasses: 'glasses_snorkel', trail: 'trail_ocean' },
+    equipped: { skin: 'skin_banana', trail: 'trail_banana' },
     isCurrentUser: false,
     isSampleRival: true,
   },
 ];
 
-const EQUIP_CATEGORIES: readonly CosmeticSlot[] = [
-  'hat',
-  'glasses',
-  'vest',
-  'rod',
-  'trail',
-  'effect',
-  'music',
-];
+const EQUIP_CATEGORIES: readonly CosmeticSlot[] = ['skin', 'trail', 'effect', 'music'];
 
 function sanitizeUpgrades(raw: unknown): UpgradeLevels {
   if (!raw || typeof raw !== 'object') return {};
@@ -176,17 +271,24 @@ function normalizeMusicState(
   shuffleTracks: boolean;
   showLyricsTicker: boolean;
 } {
-  const ownedSet = new Set<string>([DEFAULT_TRACK_ID]);
+  const ownedSet = new Set<string>([DEFAULT_TRACK_ID, DEFAULT_SKIN_ID]);
   const trackSet = new Set<MusicTrackId>([DEFAULT_TRACK_ID]);
 
   if (Array.isArray(rawOwnedItems)) {
     for (const entry of rawOwnedItems) {
       if (typeof entry !== 'string') continue;
-      const migrated = migrateTrackId(entry);
-      if (migrated) {
-        ownedSet.add(migrated);
-        trackSet.add(migrated);
-      } else if (!entry.startsWith('track_')) {
+      const migratedTrack = migrateTrackId(entry);
+      if (migratedTrack) {
+        ownedSet.add(migratedTrack);
+        trackSet.add(migratedTrack);
+        continue;
+      }
+      const migratedSkin = migrateOutfitToSkin(entry);
+      if (migratedSkin) {
+        ownedSet.add(migratedSkin);
+        continue;
+      }
+      if (!entry.startsWith('track_') && getShopItem(entry)) {
         ownedSet.add(entry);
       }
     }
@@ -208,6 +310,8 @@ function normalizeMusicState(
     (typeof rawEquipped.music === 'string' ? migrateTrackId(rawEquipped.music) : null) ??
     DEFAULT_TRACK_ID;
   const selectedTrack: MusicTrackId = trackSet.has(candSelected) ? candSelected : DEFAULT_TRACK_ID;
+  const equippedSkin =
+    rawEquipped.skin && ownedSet.has(rawEquipped.skin) ? rawEquipped.skin : DEFAULT_SKIN_ID;
 
   return {
     ownedItems: Array.from(ownedSet),
@@ -215,6 +319,7 @@ function normalizeMusicState(
     selectedTrack,
     equipped: {
       ...rawEquipped,
+      skin: equippedSkin,
       music: selectedTrack,
     },
     shuffleTracks: Boolean(rawShuffle),
@@ -239,10 +344,17 @@ export function createGuestProfile(): PlayerProfile {
     highScore: readLegacyHighScore(),
     bestDistance: 0,
     coinsBalance: 0,
-    ownedItems: [DEFAULT_TRACK_ID],
-    equipped: { music: DEFAULT_TRACK_ID },
+    xp: 0,
+    ownedItems: [DEFAULT_TRACK_ID, DEFAULT_SKIN_ID],
+    equipped: { skin: DEFAULT_SKIN_ID, music: DEFAULT_TRACK_ID },
     upgrades: {},
     dailyMissions: ensureTodayMissions(),
+    weeklyMissions: ensureCurrentWeeklyMissions(),
+    claimedAchievementTiers: {},
+    weeklyBestScore: 0,
+    weeklyKey: getIsoWeekKey(),
+    stats: sanitizeCareerStats(EMPTY_CAREER_STATS),
+    showGhost: true,
     musicShuffle: false,
     ownedTracks: [DEFAULT_TRACK_ID],
     selectedTrack: DEFAULT_TRACK_ID,
@@ -254,7 +366,7 @@ export function createGuestProfile(): PlayerProfile {
 }
 
 function sanitizeEquipped(raw: unknown): EquippedGear {
-  if (!raw || typeof raw !== 'object') return {};
+  if (!raw || typeof raw !== 'object') return { skin: DEFAULT_SKIN_ID };
   const obj = raw as Record<string, unknown>;
   const out: EquippedGear = {};
   for (const cat of EQUIP_CATEGORIES) {
@@ -265,9 +377,29 @@ function sanitizeEquipped(raw: unknown): EquippedGear {
       if (migrated && getShopItem(migrated)) {
         out.music = migrated;
       }
+    } else if (cat === 'skin') {
+      const migratedSkin = migrateOutfitToSkin(id);
+      if (migratedSkin && getShopItem(migratedSkin)) {
+        out.skin = migratedSkin;
+      }
     } else if (getShopItem(id)) {
       out[cat] = id;
     }
+  }
+  if (!out.skin) {
+    for (const legacyKey of ['hat', 'vest', 'glasses', 'rod']) {
+      const val = obj[legacyKey];
+      if (typeof val === 'string') {
+        const migratedSkin = migrateOutfitToSkin(val);
+        if (migratedSkin) {
+          out.skin = migratedSkin;
+          break;
+        }
+      }
+    }
+  }
+  if (!out.skin) {
+    out.skin = DEFAULT_SKIN_ID;
   }
   return out;
 }
@@ -328,10 +460,32 @@ export function loadLocalProfile(): PlayerProfile {
         0,
         Math.floor(Number.isFinite(parsed.coinsBalance) ? Number(parsed.coinsBalance) : 0)
       ),
+      xp: Math.max(0, Math.floor(Number.isFinite(parsed.xp) ? Number(parsed.xp) : 0)),
+      equippedTitle: typeof parsed.equippedTitle === 'string' ? parsed.equippedTitle : undefined,
       ownedItems: musicState.ownedItems,
       equipped: musicState.equipped,
       upgrades: sanitizeUpgrades(parsed.upgrades),
       dailyMissions: ensureTodayMissions(parsed.dailyMissions),
+      weeklyMissions: ensureCurrentWeeklyMissions(parsed.weeklyMissions),
+      claimedAchievementTiers:
+        parsed.claimedAchievementTiers && typeof parsed.claimedAchievementTiers === 'object'
+          ? (parsed.claimedAchievementTiers as Record<string, number>)
+          : {},
+      weeklyBestScore:
+        parsed.weeklyKey === getIsoWeekKey()
+          ? Math.max(0, Number(parsed.weeklyBestScore) || 0)
+          : 0,
+      weeklyKey: getIsoWeekKey(),
+      dailyChallengeDate:
+        typeof parsed.dailyChallengeDate === 'string' ? parsed.dailyChallengeDate : undefined,
+      dailyChallengeScore:
+        typeof parsed.dailyChallengeScore === 'number' ? parsed.dailyChallengeScore : undefined,
+      dailyChallengeDistance:
+        typeof parsed.dailyChallengeDistance === 'number' ? parsed.dailyChallengeDistance : undefined,
+      dailyChallengeRewardDate:
+        typeof parsed.dailyChallengeRewardDate === 'string' ? parsed.dailyChallengeRewardDate : undefined,
+      stats: sanitizeCareerStats(parsed.stats),
+      showGhost: parsed.showGhost !== false,
       dailyStreak:
         parsed.dailyStreak && typeof parsed.dailyStreak.lastClaimDate === 'string'
           ? {
@@ -408,7 +562,7 @@ function saveLocalCustomFriends(entries: FriendLeaderboardEntry[]): void {
  * username, usernameLower, highScore, bestDistance, coinsBalance, ownedItems,
  * equippedItems, friends, updatedAt (plus display metadata for leaderboard cards).
  */
-async function syncProfileToFirestore(profile: PlayerProfile): Promise<void> {
+export async function syncProfileToFirestore(profile: PlayerProfile): Promise<void> {
   if (profile.isGuest || !isFirebaseConfigured) return;
   try {
     const now = Date.now();
@@ -424,10 +578,22 @@ async function syncProfileToFirestore(profile: PlayerProfile): Promise<void> {
         highScore: profile.highScore,
         bestDistance: profile.bestDistance,
         coinsBalance: profile.coinsBalance,
+        xp: profile.xp ?? 0,
+        equippedTitle: profile.equippedTitle ?? null,
         ownedItems: profile.ownedItems,
         equippedItems: profile.equipped,
         upgrades: profile.upgrades,
         dailyMissions: profile.dailyMissions,
+        weeklyMissions: profile.weeklyMissions ?? null,
+        claimedAchievementTiers: profile.claimedAchievementTiers ?? {},
+        weeklyBestScore: profile.weeklyBestScore ?? 0,
+        weeklyKey: profile.weeklyKey ?? getIsoWeekKey(),
+        dailyChallengeDate: profile.dailyChallengeDate ?? null,
+        dailyChallengeScore: profile.dailyChallengeScore ?? 0,
+        dailyChallengeDistance: profile.dailyChallengeDistance ?? 0,
+        dailyChallengeRewardDate: profile.dailyChallengeRewardDate ?? null,
+        stats: profile.stats ?? sanitizeCareerStats(EMPTY_CAREER_STATS),
+        showGhost: profile.showGhost !== false,
         dailyStreak: profile.dailyStreak ?? null,
         pendingFreeShield: Boolean(profile.pendingFreeShield),
         musicShuffle: Boolean(profile.shuffleTracks),
@@ -592,6 +758,40 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
             }
           : localMissions;
 
+      const weekKey = getIsoWeekKey();
+      const localWeekly = ensureCurrentWeeklyMissions(local.weeklyMissions);
+      const remoteWeekly = ensureCurrentWeeklyMissions(remote.weeklyMissions);
+      const mergedWeekly =
+        remoteWeekly.weekKey === localWeekly.weekKey
+          ? {
+              weekKey: localWeekly.weekKey,
+              missions: localWeekly.missions.map((lm, i) => {
+                const rm = remoteWeekly.missions[i];
+                if (!rm || rm.id !== lm.id) return lm;
+                return {
+                  ...lm,
+                  progress: Math.max(lm.progress, rm.progress),
+                  claimed: lm.claimed || rm.claimed,
+                };
+              }),
+            }
+          : localWeekly;
+
+      const mergedClaimedTiers: Record<string, number> = {
+        ...(local.claimedAchievementTiers ?? {}),
+      };
+      if (remote.claimedAchievementTiers && typeof remote.claimedAchievementTiers === 'object') {
+        for (const [k, v] of Object.entries(remote.claimedAchievementTiers)) {
+          mergedClaimedTiers[k] = Math.max(mergedClaimedTiers[k] ?? 0, Number(v) || 0);
+        }
+      }
+
+      const todayKey = getTodayDateKey();
+      const remoteDailyScore = remote.dailyChallengeDate === todayKey ? Number(remote.dailyChallengeScore || 0) : 0;
+      const localDailyScore = local.dailyChallengeDate === todayKey ? Number(local.dailyChallengeScore || 0) : 0;
+      const remoteDailyDist = remote.dailyChallengeDate === todayKey ? Number(remote.dailyChallengeDistance || 0) : 0;
+      const localDailyDist = local.dailyChallengeDate === todayKey ? Number(local.dailyChallengeDistance || 0) : 0;
+
       merged = {
         uid: user.uid,
         isGuest: false,
@@ -610,10 +810,33 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
         highScore: Math.max(Number(remote.highScore || 0), local.highScore),
         bestDistance: Math.max(Number(remote.bestDistance || 0), local.bestDistance),
         coinsBalance: Math.max(Number(remote.coinsBalance || 0), local.coinsBalance),
+        xp: Math.max(Number(remote.xp || 0), local.xp ?? 0),
+        equippedTitle:
+          (typeof remote.equippedTitle === 'string' && remote.equippedTitle) ||
+          local.equippedTitle,
         ownedItems: mergedMusic.ownedItems,
         equipped: mergedMusic.equipped,
         upgrades: mergeUpgradeLevels(local.upgrades, sanitizeUpgrades(remote.upgrades)),
         dailyMissions: mergedMissions,
+        weeklyMissions: mergedWeekly,
+        claimedAchievementTiers: mergedClaimedTiers,
+        weeklyBestScore:
+          remote.weeklyKey === weekKey || local.weeklyKey === weekKey
+            ? Math.max(
+                remote.weeklyKey === weekKey ? Number(remote.weeklyBestScore || 0) : 0,
+                local.weeklyKey === weekKey ? Number(local.weeklyBestScore || 0) : 0
+              )
+            : 0,
+        weeklyKey: weekKey,
+        dailyChallengeDate: remoteDailyScore > 0 || localDailyScore > 0 ? todayKey : undefined,
+        dailyChallengeScore: Math.max(remoteDailyScore, localDailyScore) || undefined,
+        dailyChallengeDistance: Math.max(remoteDailyDist, localDailyDist) || undefined,
+        dailyChallengeRewardDate:
+          remote.dailyChallengeRewardDate === todayKey || local.dailyChallengeRewardDate === todayKey
+            ? todayKey
+            : undefined,
+        stats: mergeCareerStats(local.stats, remote.stats),
+        showGhost: remote.showGhost !== undefined ? remote.showGhost !== false : local.showGhost !== false,
         dailyStreak: remote.dailyStreak ?? local.dailyStreak,
         pendingFreeShield: Boolean(remote.pendingFreeShield || local.pendingFreeShield),
         musicShuffle: mergedMusic.shuffleTracks,
@@ -695,12 +918,19 @@ export function subscribeAuthState(onProfile: (profile: PlayerProfile) => void):
     return () => undefined;
   }
 
-  // Only invoke getRedirectResult when our app explicitly started a redirect sign-in
+  // Resolve any pending redirect sign-in result at boot
   try {
-    if (sessionStorage.getItem(REDIRECT_PENDING_KEY) === '1') {
+    const hadRedirect = sessionStorage.getItem(REDIRECT_PENDING_KEY) === '1';
+    if (hadRedirect) {
       sessionStorage.removeItem(REDIRECT_PENDING_KEY);
-      void getRedirectResult(auth).catch(() => undefined);
     }
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (res?.user) {
+          void mergeSignedInUser(res.user).then(onProfile);
+        }
+      })
+      .catch(() => undefined);
   } catch {
     // ignore storage errors
   }
@@ -725,7 +955,12 @@ export type SignInResult =
   | { ok: false; reason: 'cancelled' | 'error'; message: string };
 
 export async function signInWithGoogle(): Promise<SignInResult> {
+  const isIosStandalone =
+    typeof window !== 'undefined' &&
+    Boolean((window.navigator as { standalone?: boolean }).standalone);
+
   try {
+    // Must be called synchronously from user gesture for iOS Safari / PWA popup support
     const cred = await signInWithPopup(auth, googleProvider);
     const profile = await mergeSignedInUser(cred.user);
     return { ok: true, profile };
@@ -734,6 +969,15 @@ export async function signInWithGoogle(): Promise<SignInResult> {
       err && typeof err === 'object' && 'code' in err
         ? String((err as { code?: unknown }).code)
         : '';
+
+    if (code === 'auth/popup-blocked' && isIosStandalone) {
+      return {
+        ok: false,
+        reason: 'error',
+        message: `החלון הקופץ נחסם באפליקציית הבית באייפון. אפשרו חלונות קופצים בהגדרות Safari או התחברו דרך הדפדפן (${code}).`,
+      };
+    }
+
     if (
       code === 'auth/popup-blocked' ||
       code === 'auth/operation-not-supported-in-this-environment'
@@ -747,7 +991,11 @@ export async function signInWithGoogle(): Promise<SignInResult> {
         await signInWithRedirect(auth, googleProvider);
         return { ok: true, redirected: true };
       } catch {
-        return { ok: false, reason: 'error', message: 'הפנייה להתחברות Google נכשלה.' };
+        return {
+          ok: false,
+          reason: 'error',
+          message: `הפנייה להתחברות Google נכשלה (${code || 'redirect-failed'}).`,
+        };
       }
     }
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
@@ -757,10 +1005,11 @@ export async function signInWithGoogle(): Promise<SignInResult> {
       return {
         ok: false,
         reason: 'error',
-        message: 'הדומיין הזה עדיין לא מאושר ב-Firebase Authentication (הוסיפו אותו ב-Authorized Domains).',
+        message: `הדומיין הזה עדיין לא מאושר ב-Firebase Authentication (${code}).`,
       };
     }
-    return { ok: false, reason: 'error', message: 'שגיאה בהתחברות עם Google. נסו שוב.' };
+    const codeTag = code ? ` (${code})` : '';
+    return { ok: false, reason: 'error', message: `שגיאה בהתחברות עם Google. נסו שוב.${codeTag}` };
   }
 }
 
@@ -902,12 +1151,93 @@ export async function updateUsername(
 export function recordRunToProfile(profile: PlayerProfile, stats: RunStats): PlayerProfile {
   const nextRuns = (profile.runsCompleted ?? 0) + 1;
   const earnedChest = nextRuns % 3 === 0 ? 1 : 0;
+  const weekKey = getIsoWeekKey();
+  const prevWeeklyBest = profile.weeklyKey === weekKey ? profile.weeklyBestScore ?? 0 : 0;
+  const nextWeeklyBest = Math.max(prevWeeklyBest, stats.score);
+
+  const prevXp = profile.xp ?? 0;
+  const totalItemsRun =
+    (stats.counts?.hummus ?? 0) +
+    (stats.counts?.banana ?? 0) +
+    (stats.counts?.eggplant ?? 0) +
+    (stats.counts?.beans ?? 0) +
+    (stats.counts?.fish ?? 0);
+  const runXp =
+    computeRunXp(stats.distance, stats.score, totalItemsRun) +
+    (stats.duelWon ? 60 : 0) +
+    (stats.mode === 'daily_challenge' ? 40 : 0);
+  const nextXp = prevXp + runXp;
+  const prevRank = getRankInfo(prevXp);
+  const nextRank = getRankInfo(nextXp);
+  const rankUpBonusCoins =
+    nextRank.tier > prevRank.tier ? 50 * (nextRank.tier - prevRank.tier) : 0;
+
+  const prevCareer = sanitizeCareerStats(profile.stats ?? EMPTY_CAREER_STATS);
+  const nextDeaths = { ...prevCareer.deathsByObstacle };
+  if (stats.killedBy) {
+    nextDeaths[stats.killedBy] = (nextDeaths[stats.killedBy] ?? 0) + 1;
+  }
+  const nextCareer: CareerStats = {
+    totalRuns: prevCareer.totalRuns + 1,
+    totalDistance: prevCareer.totalDistance + Math.max(0, stats.distance),
+    totalScore: prevCareer.totalScore + Math.max(0, stats.score),
+    totalCoinsEarned: prevCareer.totalCoinsEarned + Math.max(0, stats.coinsEarned),
+    totalHummus: prevCareer.totalHummus + (stats.counts?.hummus ?? 0),
+    totalBananas: prevCareer.totalBananas + (stats.counts?.banana ?? 0),
+    totalEggplants: prevCareer.totalEggplants + (stats.counts?.eggplant ?? 0),
+    totalBeans: prevCareer.totalBeans + (stats.counts?.beans ?? 0),
+    totalFish: prevCareer.totalFish + (stats.counts?.fish ?? 0),
+    totalNearMisses: prevCareer.totalNearMisses + (stats.nearMisses ?? 0),
+    totalFever: prevCareer.totalFever + (stats.feverCount ?? 0),
+    seagullsSurvived: prevCareer.seagullsSurvived + (stats.seagullsSurvived ?? 0),
+    duelsPlayed: prevCareer.duelsPlayed + (stats.duelWon !== undefined ? 1 : 0),
+    duelsWon: prevCareer.duelsWon + (stats.duelWon ? 1 : 0),
+    dailyChallengesCompleted:
+      prevCareer.dailyChallengesCompleted +
+      (stats.mode === 'daily_challenge' && stats.distance >= 300 ? 1 : 0),
+    weeklyChallengesCompleted: prevCareer.weeklyChallengesCompleted,
+    totalRevives: prevCareer.totalRevives + (stats.revivedUsed ? 1 : 0),
+    deathsByObstacle: nextDeaths,
+  };
+
+  let dailyDate = profile.dailyChallengeDate;
+  let dailyScore = profile.dailyChallengeScore;
+  let dailyDist = profile.dailyChallengeDistance;
+  let dailyRewardDate = profile.dailyChallengeRewardDate;
+  let dailyBonusCoins = 0;
+  let dailyBonusXp = 0;
+  if (stats.mode === 'daily_challenge') {
+    const today = getTodayDateKey();
+    const prevDailyScore = profile.dailyChallengeDate === today ? profile.dailyChallengeScore ?? 0 : 0;
+    const prevDailyDist = profile.dailyChallengeDate === today ? profile.dailyChallengeDistance ?? 0 : 0;
+    dailyDate = today;
+    dailyScore = Math.max(prevDailyScore, stats.score);
+    dailyDist = Math.max(prevDailyDist, stats.distance);
+    if (dailyRewardDate !== today && stats.distance >= 300) {
+      dailyRewardDate = today;
+      dailyBonusCoins = stats.distance >= 1000 ? 100 : stats.distance >= 600 ? 75 : 50;
+      dailyBonusXp = 100;
+    }
+  }
+
   const baseUpdated: PlayerProfile = {
     ...profile,
     highScore: Math.max(profile.highScore, stats.score),
     bestDistance: Math.max(profile.bestDistance, stats.distance),
-    coinsBalance: Math.max(0, profile.coinsBalance + Math.max(0, stats.coinsEarned)),
+    coinsBalance: Math.max(
+      0,
+      profile.coinsBalance + Math.max(0, stats.coinsEarned) + rankUpBonusCoins + dailyBonusCoins
+    ),
+    xp: nextXp + dailyBonusXp,
     dailyMissions: applyRunToMissions(profile.dailyMissions, stats),
+    weeklyMissions: applyRunToWeeklyMissions(profile.weeklyMissions, stats),
+    weeklyBestScore: nextWeeklyBest,
+    weeklyKey: weekKey,
+    dailyChallengeDate: dailyDate,
+    dailyChallengeScore: dailyScore,
+    dailyChallengeDistance: dailyDist,
+    dailyChallengeRewardDate: dailyRewardDate,
+    stats: nextCareer,
     runsCompleted: nextRuns,
     pendingChests: (profile.pendingChests ?? 0) + earnedChest,
     lastUpdated: Date.now(),
@@ -992,6 +1322,9 @@ export function toggleEquipItem(profile: PlayerProfile, itemId: string): PlayerP
     nextEquipped.music = trackId;
     nextSelectedTrack = trackId;
     nextOwnedTracks = Array.from(new Set([...profile.ownedTracks, trackId])) as MusicTrackId[];
+  } else if (slot === 'skin') {
+    nextEquipped.skin =
+      nextEquipped.skin === item.id && item.id !== DEFAULT_SKIN_ID ? DEFAULT_SKIN_ID : item.id;
   } else if (nextEquipped[slot] === item.id) {
     delete nextEquipped[slot];
   } else {
@@ -1057,6 +1390,53 @@ export function claimDailyMission(
     void syncProfileToFirestore(result.profile);
   }
   return result;
+}
+
+export function claimWeeklyMission(
+  profile: PlayerProfile,
+  missionId: string
+): { profile: PlayerProfile; reward: number; xpReward: number } {
+  const result = claimWeeklyMissionInProfile(profile, missionId);
+  if (result.reward > 0 || result.xpGain > 0) {
+    saveLocalProfile(result.profile);
+    void syncProfileToFirestore(result.profile);
+  }
+  return { profile: result.profile, reward: result.reward, xpReward: result.xpGain };
+}
+
+export function claimAchievement(
+  profile: PlayerProfile,
+  achievementId: string
+): { profile: PlayerProfile; coins: number; xp: number; tierLabel?: string; title?: string } {
+  const result = claimAchievementTier(profile, achievementId as AchievementId);
+  if (!result) {
+    return { profile, coins: 0, xp: 0 };
+  }
+  saveLocalProfile(result.profile);
+  void syncProfileToFirestore(result.profile);
+  return result;
+}
+
+export function equipProfileTitle(profile: PlayerProfile, title?: string): PlayerProfile {
+  const updated: PlayerProfile = {
+    ...profile,
+    equippedTitle: title || undefined,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export function toggleGhostRival(profile: PlayerProfile): PlayerProfile {
+  const updated: PlayerProfile = {
+    ...profile,
+    showGhost: profile.showGhost === false,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
 }
 
 export function toggleMusicShuffle(profile: PlayerProfile): PlayerProfile {
@@ -1283,7 +1663,7 @@ export async function addFriendByQuery(
     photoURL: null,
     highScore: pseudoScore,
     bestDistance: Math.round(pseudoScore * 0.48),
-    equipped: { hat: 'hat_bucket', trail: 'trail_ocean' },
+    equipped: { skin: 'skin_diver', trail: 'trail_cyber' },
     isCurrentUser: false,
     isSampleRival: true,
   };
@@ -1318,6 +1698,9 @@ export async function removeFriend(
 }
 
 export async function fetchLeaderboard(profile: PlayerProfile): Promise<FriendLeaderboardEntry[]> {
+  const weekKey = getIsoWeekKey();
+  const todayKey = getTodayDateKey();
+
   const selfEntry: FriendLeaderboardEntry = {
     uid: profile.uid,
     username: profile.username,
@@ -1325,6 +1708,14 @@ export async function fetchLeaderboard(profile: PlayerProfile): Promise<FriendLe
     photoURL: profile.photoURL,
     highScore: profile.highScore,
     bestDistance: profile.bestDistance,
+    xp: profile.xp ?? 0,
+    equippedTitle: profile.equippedTitle,
+    weeklyBestScore: profile.weeklyKey === weekKey ? profile.weeklyBestScore ?? 0 : 0,
+    dailyChallengeDate: profile.dailyChallengeDate,
+    dailyChallengeScore:
+      profile.dailyChallengeDate === todayKey ? profile.dailyChallengeScore ?? 0 : 0,
+    dailyChallengeDistance:
+      profile.dailyChallengeDate === todayKey ? profile.dailyChallengeDistance ?? 0 : 0,
     equipped: profile.equipped,
     isCurrentUser: true,
   };
@@ -1346,6 +1737,15 @@ export async function fetchLeaderboard(profile: PlayerProfile): Promise<FriendLe
             photoURL: typeof data.photoURL === 'string' ? data.photoURL : null,
             highScore: Number(data.highScore || 0),
             bestDistance: Number(data.bestDistance || 0),
+            xp: Number(data.xp || 0),
+            equippedTitle: typeof data.equippedTitle === 'string' ? data.equippedTitle : undefined,
+            weeklyBestScore: data.weeklyKey === weekKey ? Number(data.weeklyBestScore || 0) : 0,
+            dailyChallengeDate:
+              typeof data.dailyChallengeDate === 'string' ? data.dailyChallengeDate : undefined,
+            dailyChallengeScore:
+              data.dailyChallengeDate === todayKey ? Number(data.dailyChallengeScore || 0) : 0,
+            dailyChallengeDistance:
+              data.dailyChallengeDate === todayKey ? Number(data.dailyChallengeDistance || 0) : 0,
             equipped: sanitizeEquipped(data.equippedItems ?? data.equipped),
             isCurrentUser: false,
           });
@@ -1366,7 +1766,14 @@ export async function fetchLeaderboard(profile: PlayerProfile): Promise<FriendLe
   if (entries.length < 4) {
     for (const r of SAMPLE_PIER_RIVALS) {
       if (!entries.some((e) => e.uid === r.uid)) {
-        entries.push(r);
+        entries.push({
+          ...r,
+          xp: Math.round(r.highScore * 0.8),
+          weeklyBestScore: Math.round(r.highScore * 0.85),
+          dailyChallengeDate: todayKey,
+          dailyChallengeScore: Math.round(r.highScore * 0.72),
+          dailyChallengeDistance: Math.round(r.bestDistance * 0.75),
+        });
       }
     }
   }

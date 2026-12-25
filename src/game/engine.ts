@@ -12,21 +12,34 @@ import {
   Spawner,
 } from './spawner';
 import {
+  CameraZoomMode,
   CloudEntity,
   CollectibleEntity,
   CollectibleKind,
+  DeathHazardKind,
+  DuelTarget,
   FloatingText,
   GamePhase,
+  GhostSample,
   HudSnapshot,
   InputAction,
   Lane,
   ObstacleEntity,
   Particle,
   PlayerState,
+  RunMode,
   RunStats,
   SceneryBuoy,
   SeagullEntity,
 } from './types';
+
+const GHOST_TRACE_KEY = 'liroy_ghost_trace_v1';
+const SEAGULL_EVENT_STEP = 1000;
+
+function getTodaySeedKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
 
 const TURBO_BASE_DURATION = 3.0;
 const FEVER_BASE_DURATION = 3.8;
@@ -129,6 +142,7 @@ export class GameEngine {
   private width = 390;
   private height = 844;
   private dpr = 1;
+  private cameraZoom: CameraZoomMode = 'compact';
 
   private distance = 0;
   private nextMilestone = MILESTONE_STEP;
@@ -179,6 +193,31 @@ export class GameEngine {
   private hitStopTimer = 0;
   private rivalName: string | null = null;
   private rivalDistance = 0;
+  private mode: RunMode = 'normal';
+  private duelTarget: DuelTarget | null = null;
+  private nearMisses = 0;
+  private feverCount = 0;
+  private seagullsSurvived = 0;
+  private revivedUsedInRun = false;
+  private killedBy: DeathHazardKind | undefined = undefined;
+
+  // 1,000m Seagull Attack state
+  private nextSeagullDist = SEAGULL_EVENT_STEP;
+  private seagullTimer = 0;
+  private seagullLane: Lane = 0;
+  private seagullPhase: 'idle' | 'warning' | 'swoop' = 'idle';
+  private seagullSubTimer = 0;
+  private seagullZ = 52;
+  private seagullSwoopsLeft = 0;
+  private seagullRobbedInEvent = false;
+
+  // Holographic Ghost Rival state
+  private showGhost = true;
+  private bestGhostTrace: GhostSample[] = [];
+  private currentGhostTrace: GhostSample[] = [];
+  private nextGhostSampleDist = 20;
+  private ghostOvertakeShown = false;
+
   private counts: Record<CollectibleKind, number> = createInitialCounts();
 
   private player: PlayerState = createInitialPlayer();
@@ -298,8 +337,21 @@ export class GameEngine {
     this.emitHud(true);
   }
 
+  public setCameraZoom(mode: CameraZoomMode): void {
+    this.cameraZoom = mode;
+  }
+
+  public getCameraZoom(): CameraZoomMode {
+    return this.cameraZoom;
+  }
+
+  private getProjection(cameraLift = 0) {
+    return computeProjection(this.width, this.height, this.turboZoom, cameraLift, this.cameraZoom);
+  }
+
   public handleResize(): void {
-    const rect = this.canvas.getBoundingClientRect();
+    const container = this.canvas.parentElement ?? this.canvas;
+    const rect = container.getBoundingClientRect();
     const w = Math.max(1, rect.width || window.innerWidth);
     const h = Math.max(1, rect.height || window.innerHeight);
     this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
@@ -382,7 +434,7 @@ export class GameEngine {
   }
 
   private clearPointBlankHazards(): void {
-    const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
+    const proj = this.getProjection(0);
     for (const o of this.obstacles) {
       if (o.kind !== 'ramp' && !o.smashed && o.z >= -1.2 && o.z <= 11.5) {
         o.smashed = true;
@@ -428,9 +480,19 @@ export class GameEngine {
     }
   }
 
-  public startGame(startWithFreeShield = false, forceTutorial = false): void {
+  public setShowGhost(show: boolean): void {
+    this.showGhost = show;
+  }
+
+  public startGame(
+    startWithFreeShield = false,
+    forceTutorial = false,
+    options?: { mode?: RunMode; duelTarget?: DuelTarget | null }
+  ): void {
     this.sound.unlock();
-    this.spawner.reset();
+    this.mode = options?.mode ?? 'normal';
+    this.duelTarget = options?.duelTarget ?? null;
+    this.spawner.reset(this.mode === 'daily_challenge' ? getTodaySeedKey() : undefined);
     this.player = createInitialPlayer();
     if (startWithFreeShield) {
       this.player.hasShield = true;
@@ -450,6 +512,21 @@ export class GameEngine {
     this.maxCombo = 0;
     this.obstaclesSmashed = 0;
     this.obstaclesJumped = 0;
+    this.nearMisses = 0;
+    this.feverCount = 0;
+    this.seagullsSurvived = 0;
+    this.revivedUsedInRun = false;
+    this.killedBy = undefined;
+    this.nextSeagullDist = SEAGULL_EVENT_STEP;
+    this.seagullTimer = 0;
+    this.seagullPhase = 'idle';
+    this.seagullSubTimer = 0;
+    this.seagullSwoopsLeft = 0;
+    this.seagullRobbedInEvent = false;
+    this.currentGhostTrace = [];
+    this.nextGhostSampleDist = 20;
+    this.ghostOvertakeShown = false;
+    this.bestGhostTrace = this.loadBestGhostTrace();
     this.feverProgress = 0;
     this.feverTimer = 0;
     this.boostCooldownTime = 0;
@@ -791,6 +868,8 @@ export class GameEngine {
     const speed = this.getEffectiveSpeed();
     const deltaDist = speed * simDt;
     this.distance += deltaDist;
+    this.updateSeagullEvent(simDt);
+    this.updateGhostTrace();
 
     // Decrement global anti-chaining cooldown ONLY during regular unprotected play
     if (!this.isAnyProtectionActive()) {
@@ -825,7 +904,7 @@ export class GameEngine {
     if (this.player.hoverBoardTimer > 0) {
       this.player.hoverBoardTimer = Math.max(0, this.player.hoverBoardTimer - simDt);
       if (Math.random() < simDt * 8) {
-        const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
+        const proj = this.getProjection(0);
         const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.05);
         this.spawnBurst(pPos.x, pPos.y, 1, ['#fef3c7', '#22c55e'], 'circle');
       }
@@ -911,7 +990,7 @@ export class GameEngine {
       this.recordGateCleared = true;
       this.sound.playNewHighScore();
       this.showEventBanner('🎉 שברת שיא חדש!');
-      const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
+      const proj = this.getProjection(0);
       const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.9);
       this.spawnBurst(pPos.x, pPos.y, 12, ['#facc15', '#22d3ee', '#22c55e'], 'star');
     }
@@ -1030,7 +1109,7 @@ export class GameEngine {
       );
     }
 
-    const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
+    const proj = this.getProjection(0);
 
     // Collectibles & Coins (strict aerial fish vertical clearance — NEVER collected while running at y=0!)
     const magnetLvl = this.upgrades.upg_magnet ?? 0;
@@ -1128,6 +1207,7 @@ export class GameEngine {
             (o.kind === 'high' && this.player.isSliding));
         if (nearMiss && this.tutorialStep === null) {
           o.passed = true;
+          this.nearMisses++;
           this.addScoreDelta(25);
           if (!this.isAnyProtectionActive() && !this.isGlobalBoostCooldownActive()) {
             this.feverProgress = Math.min(0.95, this.feverProgress + 0.035);
@@ -1227,7 +1307,7 @@ export class GameEngine {
     }
 
     if (c.kind === 'coin') {
-      const coinMult = (this.player.turboTimer > 0 ? 2 : 1) * (this.player.giantBananaTimer > 0 ? 3 : 1);
+      const coinMult = this.player.giantBananaTimer > 0 ? 2 : 1;
       this.addCoinDelta(coinMult);
       this.addScoreDelta(15 * mult);
       this.sound.playCoin();
@@ -1239,9 +1319,9 @@ export class GameEngine {
     if (c.kind === 'hover_hummus') {
       if (anyBuffActive || protectedState || cooldownActive) {
         this.addScoreDelta(60 * mult);
-        this.addCoinDelta(5);
+        this.addCoinDelta(2);
         this.sound.playHummus();
-        this.addFloatingText('חומוס זהב +5🪙', pos.x, pos.y - 16, '#fef08a', '#78350f', 0.98);
+        this.addFloatingText('חומוס זהב +2🪙', pos.x, pos.y - 16, '#fef08a', '#78350f', 0.98);
       } else {
         this.player.hoverBoardTimer = HOVER_DURATION;
         this.addScoreDelta(35 * mult);
@@ -1256,14 +1336,14 @@ export class GameEngine {
     if (c.kind === 'giant_banana') {
       if (anyBuffActive || protectedState || cooldownActive) {
         this.addScoreDelta(80 * mult);
-        this.addCoinDelta(5);
+        this.addCoinDelta(2);
         this.sound.playCoin();
       } else {
         this.player.giantBananaTimer = GIANT_BANANA_DURATION;
         this.addScoreDelta(60 * mult);
         this.sound.playFever();
         this.spawnBurst(pos.x, pos.y, 9, ['#facc15', '#fef08a'], 'star');
-        this.showEventBanner('🍌 בננה בביס אחד! x3');
+        this.showEventBanner('🍌 בננה בביס אחד! x2');
       }
       this.emitHud(true);
       return;
@@ -1272,7 +1352,7 @@ export class GameEngine {
     if (c.kind === 'super_magnet') {
       if (anyBuffActive || protectedState || cooldownActive) {
         this.addScoreDelta(50 * mult);
-        this.addCoinDelta(4);
+        this.addCoinDelta(2);
         this.sound.playCoin();
       } else {
         this.player.magnetTimer = MAGNET_DURATION;
@@ -1303,7 +1383,7 @@ export class GameEngine {
       case 'fish': {
         const pts = (c.isGolden ? 100 : 50) * mult;
         this.addScoreDelta(pts);
-        this.addCoinDelta(c.isGolden ? 4 : 2);
+        this.addCoinDelta(c.isGolden ? 2 : 1);
         this.player.rodWhip = 1.0;
         this.sound.playFish();
         this.spawnBurst(
@@ -1399,6 +1479,7 @@ export class GameEngine {
 
     this.feverDuration = FEVER_BASE_DURATION + (this.upgrades.upg_turbo ?? 0) * 0.2;
     this.feverTimer = this.feverDuration;
+    this.feverCount++;
     this.feverProgress = 1;
     this.boostWarningBeepStage = 0;
     this.shakeMagnitude = Math.max(this.shakeMagnitude, 7);
@@ -1427,7 +1508,7 @@ export class GameEngine {
     this.sound.playTurboStart();
     this.triggerHaptic([16, 20, 22]);
     this.showEventBanner('💨 טורבו שעועית!');
-    const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
+    const proj = this.getProjection(0);
     const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.65);
     this.spawnBurst(pPos.x, pPos.y, 10, ['#22d3ee', '#fef08a', '#86efac'], 'bubble');
     this.spawnCelebrationEffect(pPos.x, pPos.y);
@@ -1478,6 +1559,7 @@ export class GameEngine {
 
     this.triggerHaptic([50, 30, 60]);
     this.hitStopTimer = 0.035;
+    this.killedBy = o.kind === 'ramp' ? 'low' : o.kind;
     if (!this.reviveUsed) {
       this.phase = 'revive';
       this.reviveTimer = 4.0;
@@ -1496,6 +1578,8 @@ export class GameEngine {
   public revivePlayer(): void {
     if (this.phase !== 'revive' || this.reviveUsed) return;
     this.reviveUsed = true;
+    this.revivedUsedInRun = true;
+    this.killedBy = undefined;
     this.reviveTimer = 0;
     this.obstacles = this.obstacles.filter((o) => o.z > 28);
     this.player.invulnTimer = 3.0;
@@ -1524,6 +1608,9 @@ export class GameEngine {
 
     const finalScore = this.getCurrentScore();
     const finalDist = Math.floor(this.distance);
+    if (finalDist >= this.bestDistance && this.currentGhostTrace.length >= 2) {
+      this.saveBestGhostTrace(this.currentGhostTrace);
+    }
     if (finalScore > this.highScore) {
       this.highScore = finalScore;
       this.isNewHighScore = true;
@@ -1547,7 +1634,7 @@ export class GameEngine {
   }
 
   private spawnDustBurst(intensity: number): void {
-    const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
+    const proj = this.getProjection(0);
     const p = project(proj, this.player.laneX, 0, 0);
     const count = Math.max(2, Math.round(4 * intensity));
     for (let i = 0; i < count; i++) {
@@ -1569,7 +1656,7 @@ export class GameEngine {
   }
 
   private spawnCosmeticTrailParticle(trailId: string): void {
-    const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
+    const proj = this.getProjection(0);
     const p = project(proj, this.player.laneX, 0, this.player.y + 0.08);
     let palette = ['#facc15', '#fef3c7'];
     let shape: Particle['shape'] = 'circle';
@@ -1615,7 +1702,7 @@ export class GameEngine {
   }
 
   private spawnTurboJetParticle(): void {
-    const proj = computeProjection(this.width, this.height, this.turboZoom, 0);
+    const proj = this.getProjection(0);
     const p = project(proj, this.player.laneX, 0, this.player.y + 0.14);
     const colors = ['#86efac', '#fef08a', '#38bdf8'];
     this.pushParticle({
@@ -1648,22 +1735,29 @@ export class GameEngine {
     palette: string[],
     shape: Particle['shape']
   ): void {
+    const vScale = this.getProjection(0).viewportScale;
     const capped = Math.max(1, Math.min(12, count));
     for (let i = 0; i < capped; i++) {
       const angle = Math.random() * Math.PI * 2;
-      const spd = 65 + Math.random() * 155;
+      const spd = (65 + Math.random() * 155) * vScale;
       const life = 0.32 + Math.random() * 0.24;
+      const baseSize =
+        shape === 'rect'
+          ? 4.5 + Math.random() * 4
+          : shape === 'star'
+            ? 3.5 + Math.random() * 3
+            : 3 + Math.random() * 3.5;
       this.pushParticle({
         x,
         y,
         vx: Math.cos(angle) * spd,
-        vy: Math.sin(angle) * spd - 60,
-        size: shape === 'rect' ? 4.5 + Math.random() * 4 : shape === 'star' ? 3.5 + Math.random() * 3 : 3 + Math.random() * 3.5,
+        vy: Math.sin(angle) * spd - 60 * vScale,
+        size: baseSize * vScale,
         color: palette[i % palette.length],
         stroke: shape === 'rect' ? '#0f2942' : undefined,
         life,
         maxLife: life,
-        gravity: shape === 'bubble' ? 75 : 420,
+        gravity: (shape === 'bubble' ? 75 : 420) * vScale,
         shape,
         rotation: Math.random() * Math.PI * 2,
         vRot: (Math.random() - 0.5) * 8,
@@ -1679,25 +1773,26 @@ export class GameEngine {
     stroke: string,
     scale: number
   ): void {
-    // Hard cap: max 2 crisp fast-fading floating popups tucked above Leroy (zero overlapping text piles!)
-    const clampedX = Math.max(76, Math.min(this.width - 76, x));
-    const clampedY = Math.max(122, Math.min(this.height * 0.58, y));
+    const proj = this.getProjection(0);
+    const minY = proj.isLandscape ? 48 : 108;
+    const clampedX = Math.max(72, Math.min(this.width - 72, x));
+    const clampedY = Math.max(minY, Math.min(this.height * 0.58, y));
     if (this.floatingTexts.length >= MAX_FLOATING_TEXTS) {
       this.floatingTexts.shift();
     }
     for (const existing of this.floatingTexts) {
       if (Math.abs(existing.x - clampedX) < 120 && Math.abs(existing.y - clampedY) < 30) {
-        existing.y = Math.max(108, existing.y - 26);
+        existing.y = Math.max(minY - 12, existing.y - 26);
       }
     }
     this.floatingTexts.push({
       text,
       x: clampedX,
       y: clampedY,
-      vy: -52,
+      vy: -52 * proj.viewportScale,
       color,
       stroke,
-      scale: Math.min(1.06, scale),
+      scale: Math.min(1.06, scale * Math.max(0.84, Math.min(1.1, proj.viewportScale))),
       life: FLOATING_TEXT_LIFE,
       maxLife: FLOATING_TEXT_LIFE,
     });
@@ -1721,6 +1816,181 @@ export class GameEngine {
     this.floatingTexts = this.floatingTexts.filter((ft) => ft.life > 0);
   }
 
+  private loadBestGhostTrace(): GhostSample[] {
+    try {
+      const raw = localStorage.getItem(GHOST_TRACE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as GhostSample[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private saveBestGhostTrace(trace: GhostSample[]): void {
+    try {
+      localStorage.setItem(GHOST_TRACE_KEY, JSON.stringify(trace.slice(0, 250)));
+    } catch {
+      // ignore
+    }
+  }
+
+  private updateGhostTrace(): void {
+    if (this.distance >= this.nextGhostSampleDist && this.currentGhostTrace.length < 250) {
+      this.nextGhostSampleDist += 20;
+      this.currentGhostTrace.push({
+        d: Math.round(this.distance),
+        l: Number(this.player.laneX.toFixed(2)),
+        y: Number(this.player.y.toFixed(2)),
+        s: this.player.isSliding,
+      });
+    }
+
+    if (!this.showGhost || this.ghostOvertakeShown || this.distance < 60) return;
+    const ghostDist = this.getGhostCurrentDistance();
+    if (ghostDist > 40 && this.distance > ghostDist + 2) {
+      this.ghostOvertakeShown = true;
+      const proj = this.getProjection(0);
+      const pPos = project(proj, this.player.laneX, 0, this.player.y + 1.0);
+      this.addFloatingText('👻 עקפת את הרוח!', pPos.x, pPos.y - 18, '#67e8f9', '#0B0F17', 1.0);
+    }
+  }
+
+  private getGhostCurrentDistance(): number {
+    if (this.duelTarget) {
+      return Math.min(this.duelTarget.targetDistance, this.runTime * 22.5);
+    }
+    if (this.bestGhostTrace.length >= 2) {
+      const maxTraceD = this.bestGhostTrace[this.bestGhostTrace.length - 1].d;
+      return Math.min(maxTraceD, this.runTime * 23.0);
+    }
+    return 0;
+  }
+
+  private getGhostRenderState(): {
+    laneX: number;
+    z: number;
+    y: number;
+    isSliding: boolean;
+    label: string;
+  } | null {
+    if (!this.showGhost || this.phase !== 'playing') return null;
+    const ghostDist = this.getGhostCurrentDistance();
+    if (ghostDist <= 10) return null;
+    const z = ghostDist - this.distance;
+    if (z < -4 || z > 105) return null;
+
+    let laneX = 0;
+    let y = 0;
+    let isSliding = false;
+    if (this.bestGhostTrace.length >= 2 && !this.duelTarget) {
+      let prev = this.bestGhostTrace[0];
+      let next = this.bestGhostTrace[this.bestGhostTrace.length - 1];
+      for (let i = 0; i < this.bestGhostTrace.length - 1; i++) {
+        if (this.bestGhostTrace[i].d <= ghostDist && this.bestGhostTrace[i + 1].d >= ghostDist) {
+          prev = this.bestGhostTrace[i];
+          next = this.bestGhostTrace[i + 1];
+          break;
+        }
+      }
+      const span = Math.max(1, next.d - prev.d);
+      const t = Math.max(0, Math.min(1, (ghostDist - prev.d) / span));
+      laneX = prev.l + (next.l - prev.l) * t;
+      y = prev.y + (next.y - prev.y) * t;
+      isSliding = t < 0.5 ? prev.s : next.s;
+    } else if (this.duelTarget) {
+      laneX = Math.sin(this.time * 1.4) * 0.85;
+    }
+
+    return {
+      laneX,
+      z,
+      y,
+      isSliding,
+      label: this.duelTarget ? this.duelTarget.displayName : 'רוח השיא',
+    };
+  }
+
+  private updateSeagullEvent(dt: number): void {
+    if (this.tutorialStep !== null) return;
+
+    if (this.seagullTimer <= 0) {
+      if (
+        this.distance >= this.nextSeagullDist &&
+        this.feverTimer <= 0 &&
+        this.goldenRushTimer <= 0
+      ) {
+        this.nextSeagullDist += SEAGULL_EVENT_STEP;
+        this.seagullTimer = 8.0;
+        this.seagullSwoopsLeft = 2;
+        this.seagullRobbedInEvent = false;
+        this.seagullPhase = 'warning';
+        this.seagullSubTimer = 1.15;
+        this.seagullLane = this.player.targetLane;
+        this.seagullZ = 56;
+        this.sound.playSeagullSquawk();
+        this.showEventBanner('🦅 מתקפת השחף הגנב!');
+      }
+      return;
+    }
+
+    this.seagullTimer = Math.max(0, this.seagullTimer - dt);
+    if (this.seagullPhase === 'warning') {
+      this.seagullSubTimer -= dt;
+      if (this.seagullSubTimer <= 0) {
+        this.seagullPhase = 'swoop';
+        this.seagullZ = 52;
+        this.sound.playSeagullSquawk();
+      }
+    } else if (this.seagullPhase === 'swoop') {
+      this.seagullZ -= 44 * dt;
+      if (
+        this.seagullZ <= 1.2 &&
+        this.seagullZ >= -1.0 &&
+        Math.abs(this.player.laneX - this.seagullLane) < 0.52 &&
+        !this.player.isSliding &&
+        this.player.invulnTimer <= 0 &&
+        this.feverTimer <= 0 &&
+        this.player.turboTimer <= 0
+      ) {
+        this.seagullRobbedInEvent = true;
+        if (this.player.hasShield) {
+          this.player.hasShield = false;
+          this.player.invulnTimer = 1.2;
+          this.sound.playShieldBreak();
+          this.showEventBanner('🛡️ החומוס בלם את השחף!');
+        } else {
+          const stolen = Math.min(this.coinsEarned, 25);
+          this.coinsEarned = Math.max(0, this.coinsEarned - stolen);
+          this.player.invulnTimer = 1.2;
+          this.shakeMagnitude = Math.max(this.shakeMagnitude, 9);
+          this.sound.playCrash();
+          this.showEventBanner(stolen > 0 ? `🦅 השחף גנב ${stolen} מטבעות!` : '🦅 השחף שרט אותך!');
+        }
+        this.seagullZ = -3;
+      }
+
+      if (this.seagullZ < -2.5) {
+        this.seagullSwoopsLeft -= 1;
+        if (this.seagullSwoopsLeft > 0 && this.seagullTimer > 1.8) {
+          this.seagullPhase = 'warning';
+          this.seagullSubTimer = 1.15;
+          this.seagullLane = this.player.targetLane;
+          this.seagullZ = 56;
+          this.sound.playSeagullSquawk();
+        } else {
+          this.seagullPhase = 'idle';
+          this.seagullTimer = 0;
+          if (!this.seagullRobbedInEvent) {
+            this.seagullsSurvived++;
+            this.addScoreDelta(40);
+            this.showEventBanner('🦅 שרדת את השחף! +40');
+          }
+        }
+      }
+    }
+  }
+
   private render(): void {
     const baseSpeed = computeBaseSpeed(this.distance, this.runTime);
     const speedRatio = Math.max(
@@ -1732,11 +2002,24 @@ export class GameEngine {
       this.phase === 'playing' && this.recordGateDistance >= 40
         ? this.recordGateDistance - this.distance
         : null;
+    const seagullAttack =
+      this.phase === 'playing' && this.seagullPhase !== 'idle'
+        ? {
+            lane: this.seagullLane,
+            z: this.seagullZ,
+            phase: this.seagullPhase,
+            warningRatio:
+              this.seagullPhase === 'warning' ? Math.max(0, this.seagullSubTimer / 1.15) : 0,
+          }
+        : null;
+    const ghostRival = this.getGhostRenderState();
+
     renderGame(this.ctx, this.assets, {
       time: this.time,
       distance: this.distance,
       width: this.width,
       height: this.height,
+      cameraZoom: this.cameraZoom,
       shakeX: this.shakeX,
       shakeY: this.shakeY,
       turboZoom: this.turboZoom,
@@ -1747,6 +2030,8 @@ export class GameEngine {
       beatPulse,
       recordGateZ,
       recordGateLabel: this.recordGateLabel || '🏆 שער השיא!',
+      seagullAttack,
+      ghostRival,
       player: this.player,
       equippedGear: this.equippedGear,
       obstacles: this.obstacles,
@@ -1761,8 +2046,9 @@ export class GameEngine {
   }
 
   private buildStats(): RunStats {
+    const score = this.getCurrentScore();
     return {
-      score: this.getCurrentScore(),
+      score,
       distance: Math.floor(this.distance),
       highScore: this.highScore,
       bestDistance: this.bestDistance,
@@ -1773,6 +2059,14 @@ export class GameEngine {
       maxCombo: this.maxCombo,
       obstaclesSmashed: this.obstaclesSmashed,
       obstaclesJumped: this.obstaclesJumped,
+      nearMisses: this.nearMisses,
+      feverCount: this.feverCount,
+      seagullsSurvived: this.seagullsSurvived,
+      revivedUsed: this.revivedUsedInRun,
+      killedBy: this.killedBy,
+      mode: this.mode,
+      duelWon: this.duelTarget ? score >= this.duelTarget.targetScore : undefined,
+      duelTargetName: this.duelTarget?.displayName,
       counts: { ...this.counts },
     };
   }
@@ -1825,12 +2119,13 @@ export class GameEngine {
     const scoreDeltaPopup = this.scoreDeltaTimer > 0 ? this.scoreDeltaAccum : 0;
     const coinDeltaPopup = this.coinDeltaTimer > 0 ? this.coinDeltaAccum : 0;
 
-    const sig = `${this.phase}|${score}|${distance}|${this.highScore}|${this.coinsEarned}|${totalCoins}|${speedMetersPerSec}|${difficultyPhase}|${this.comboCount}|${multiplier}|${this.player.hasShield}|${this.player.invulnTimer.toFixed(1)}|${magnetLevel}|${this.player.turboCharge}|${turboActive}|${turboRatio.toFixed(2)}|${this.feverProgress.toFixed(2)}|${feverActive}|${feverRemainingRatio.toFixed(2)}|${goldenRushActive}|${goldenRushRemainingRatio.toFixed(2)}|${hoverRemainingRatio.toFixed(2)}|${giantBananaRemainingRatio.toFixed(2)}|${magnetRemainingRatio.toFixed(2)}|${this.boostExpiring}|${boostCooldownActive}|${this.eventBanner ?? ''}|${scoreDeltaPopup}|${coinDeltaPopup}|${this.floatingTexts.length}|${this.tutorialPrompt ?? ''}|${showRival ? remainingToRival : ''}|${this.reviveTimer.toFixed(1)}|${beatPulse > 0.55 ? 1 : 0}|${muted}|${musicMuted}|${activeTrack}|${currentLyric ?? ''}`;
+    const sig = `${this.phase}|${this.mode}|${score}|${distance}|${this.highScore}|${this.coinsEarned}|${totalCoins}|${speedMetersPerSec}|${difficultyPhase}|${this.comboCount}|${multiplier}|${this.player.hasShield}|${this.player.invulnTimer.toFixed(1)}|${magnetLevel}|${this.player.turboCharge}|${turboActive}|${turboRatio.toFixed(2)}|${this.feverProgress.toFixed(2)}|${feverActive}|${feverRemainingRatio.toFixed(2)}|${goldenRushActive}|${goldenRushRemainingRatio.toFixed(2)}|${hoverRemainingRatio.toFixed(2)}|${giantBananaRemainingRatio.toFixed(2)}|${magnetRemainingRatio.toFixed(2)}|${this.boostExpiring}|${boostCooldownActive}|${this.eventBanner ?? ''}|${scoreDeltaPopup}|${coinDeltaPopup}|${this.floatingTexts.length}|${this.tutorialPrompt ?? ''}|${showRival ? remainingToRival : ''}|${this.duelTarget ? this.duelTarget.targetScore : ''}|${this.reviveTimer.toFixed(1)}|${beatPulse > 0.55 ? 1 : 0}|${muted}|${musicMuted}|${activeTrack}|${currentLyric ?? ''}`;
     if (!force && sig === this.lastHudSignature) return;
     this.lastHudSignature = sig;
 
     this.callbacks.onHudUpdate({
       phase: this.phase,
+      mode: this.mode,
       score,
       distance,
       highScore: this.highScore,
@@ -1854,9 +2149,12 @@ export class GameEngine {
       hoverRemainingRatio,
       giantBananaRemainingRatio,
       magnetRemainingRatio,
+      seagullActive: this.seagullPhase !== 'idle',
+      seagullWarningLane: this.seagullPhase === 'warning' ? this.seagullLane : null,
       tutorialPrompt: this.tutorialPrompt,
       rivalName: showRival ? targetRivalLabel : null,
       rivalRemainingMeters: showRival ? remainingToRival : null,
+      duelTargetScore: this.duelTarget ? this.duelTarget.targetScore : null,
       beatPulse,
       reviveTimeLeft: this.reviveTimer,
       muted,
@@ -1934,6 +2232,21 @@ export class GameEngine {
           turboTimer: engine.player.turboTimer,
         };
       },
+      get viewport() {
+        const proj = engine.getProjection(0);
+        const ground = project(proj, engine.player.laneX, 0, 0);
+        const leroyHeightPx =
+          Math.min(proj.trackWidthBottom * 0.41, (proj.yPlayer - proj.yHorizon) * 0.32) * ground.scale;
+        return {
+          width: Math.round(engine.width),
+          height: Math.round(engine.height),
+          isLandscape: proj.isLandscape,
+          viewportScale: Number(proj.viewportScale.toFixed(3)),
+          cameraZoom: engine.cameraZoom,
+          leroyHeightPx: Math.round(leroyHeightPx),
+          forwardVisibilityRatio: Number(((proj.yPlayer - proj.yHorizon) / Math.max(1, engine.height)).toFixed(3)),
+        };
+      },
       get obstacleCount() {
         return engine.obstacles.length;
       },
@@ -1943,7 +2256,7 @@ export class GameEngine {
       triggerAction: (action: InputAction) => engine.handleAction(action),
       forcePowerup: (kind: 'shield' | 'turbo' | 'crash') => {
         if (engine.phase !== 'playing') return;
-        const proj = computeProjection(engine.width, engine.height, engine.turboZoom, 0);
+        const proj = engine.getProjection(0);
         const pPos = project(proj, engine.player.laneX, 0, engine.player.y + 0.5);
         if (kind === 'shield') {
           engine.player.hasShield = true;
@@ -1968,6 +2281,9 @@ export class GameEngine {
       setMuted: (muted: boolean) => {
         engine.sound.setMuted(muted);
         engine.emitHud(true);
+      },
+      setCameraZoom: (mode: CameraZoomMode) => {
+        engine.setCameraZoom(mode);
       },
     };
   }

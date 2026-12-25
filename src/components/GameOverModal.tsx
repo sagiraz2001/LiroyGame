@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SHOP_ITEMS } from '../game/shopCatalog';
 import { COLLECTIBLE_META, COLLECTIBLE_ORDER, CollectibleKind, PlayerProfile, RunStats } from '../game/types';
+import { getClosestMissionHint } from '../services/missionsService';
 import { GoogleGIcon, WhatsAppIcon } from './Icons';
 
 interface GameOverModalProps {
@@ -99,8 +100,15 @@ export function GameOverModal({
       <div className="modal-card wide" id="gameover-modal">
         {stats.isNewHighScore && (
           <div className="new-record-badge" id="new-record-badge">
-            <span>🎉</span>
             <span>שיא חדש!</span>
+          </div>
+        )}
+
+        {stats.duelWon !== undefined && (
+          <div className={`duel-result-pill ${stats.duelWon ? 'won' : 'lost'}`}>
+            {stats.duelWon
+              ? `ניצחת בדו-קרב מול ${stats.duelTargetName ?? 'היריב'}! (+60 XP)`
+              : `הפסד בדו-קרב מול ${stats.duelTargetName ?? 'היריב'}`}
           </div>
         )}
 
@@ -111,119 +119,133 @@ export function GameOverModal({
             : 'בפעם הבאה נקפוץ גבוה יותר ונתפוס עוד דגים!'}
         </p>
 
-        <div className="stats-row">
-          <div className="stat-box">
-            <span className="stat-label">ניקוד סופי</span>
-            <span className="stat-value" id="final-score">
-              {animScore.toLocaleString('he-IL')}
-            </span>
-          </div>
-          <div className="stat-box">
-            <span className="stat-label">מרחק</span>
-            <span className="stat-value" id="final-distance" style={{ whiteSpace: 'nowrap', fontSize: '0.95rem' }}>
-              {animDist} מ׳
-            </span>
-          </div>
-          <div className="stat-box">
-            <span className="stat-label">שיא</span>
-            <span className="stat-value" id="final-highscore">
-              {stats.highScore.toLocaleString('he-IL')}
-            </span>
-          </div>
-          <div className="stat-box coins">
-            <span className="stat-label">מטבעות</span>
-            <span className="stat-value" id="final-coins" dir="ltr">
-              +{animCoins}
-            </span>
-          </div>
-        </div>
-
-        {nextLocked && (
-          <button type="button" className="next-goal-card" id="next-goal-card" onClick={onOpenShop}>
-            <div className="next-goal-head">
-              <span>
-                {nextLocked.badgeEmoji}{' '}
-                {coinsNeeded === 0
-                  ? `אפשר לפתוח עכשיו: ${nextLocked.name}!`
-                  : `עוד ${coinsNeeded} מטבעות לפתיחת ${nextLocked.name}`}
-              </span>
-              <span className="next-goal-pct">{goalPct}%</span>
-            </div>
-            <div className="next-goal-track">
-              <div className="next-goal-fill" style={{ width: `${goalPct}%` }} />
-            </div>
-          </button>
-        )}
-
-        {(profile.pendingChests ?? 0) > 0 && (
-          <button
-            type="button"
-            id="gameover-chest-btn"
-            className="btn-dock accent-gold"
-            style={{ width: '100%', marginBottom: 10 }}
-            onClick={onOpenChest}
-          >
-            <span>🧰</span>
-            <span>יש לך קופסת חומוס לפתיחה! ({profile.pendingChests})</span>
-          </button>
-        )}
-
-        <div className="summary-section" aria-label="סיכום איסופים">
-          <div className="summary-heading">מה לירוי אסף בריצה הזאת:</div>
-          <div className="summary-grid">
-            {COLLECTIBLE_ORDER.map((kind) => (
-              <div key={kind} className="summary-item" id={`summary-${kind}`}>
-                <img src={itemDataUrls[kind]} alt={COLLECTIBLE_META[kind].label} draggable={false} />
-                <span className="summary-item-count">{stats.counts[kind]}</span>
-                <span className="summary-item-name">{COLLECTIBLE_META[kind].label}</span>
+        <div className="gameover-layout">
+          <div className="gameover-main-col">
+            <div className="stats-row">
+              <div className="stat-box">
+                <span className="stat-label">ניקוד סופי</span>
+                <span className="stat-value tabular-nums" id="final-score">
+                  {animScore.toLocaleString('he-IL')}
+                </span>
               </div>
-            ))}
+              <div className="stat-box">
+                <span className="stat-label">מרחק</span>
+                <span className="stat-value tabular-nums" id="final-distance" style={{ whiteSpace: 'nowrap', fontSize: '0.95rem' }}>
+                  {animDist} מ׳
+                </span>
+              </div>
+              <div className="stat-box">
+                <span className="stat-label">שיא</span>
+                <span className="stat-value tabular-nums" id="final-highscore">
+                  {stats.highScore.toLocaleString('he-IL')}
+                </span>
+              </div>
+              <div className="stat-box coins">
+                <span className="stat-label">מטבעות</span>
+                <span className="stat-value tabular-nums" id="final-coins" dir="ltr">
+                  +{animCoins}
+                </span>
+              </div>
+            </div>
+
+            {(() => {
+              const hint = getClosestMissionHint(profile);
+              if (!hint) return null;
+              return (
+                <div className="mission-nudge-card">
+                  <span>יעד קרוב: {hint}</span>
+                </div>
+              );
+            })()}
+
+            {nextLocked && (
+              <button type="button" className="next-goal-card" id="next-goal-card" onClick={onOpenShop}>
+                <div className="next-goal-head">
+                  <span>
+                    {nextLocked.badgeEmoji}{' '}
+                    {coinsNeeded === 0
+                      ? `אפשר לפתוח עכשיו: ${nextLocked.name}!`
+                      : `עוד ${coinsNeeded} מטבעות לפתיחת ${nextLocked.name}`}
+                  </span>
+                  <span className="next-goal-pct">{goalPct}%</span>
+                </div>
+                <div className="next-goal-track">
+                  <div className="next-goal-fill" style={{ width: `${goalPct}%` }} />
+                </div>
+              </button>
+            )}
+
+            {(profile.pendingChests ?? 0) > 0 && (
+              <button
+                type="button"
+                id="gameover-chest-btn"
+                className="btn-dock accent-gold"
+                style={{ width: '100%', marginBottom: 10 }}
+                onClick={onOpenChest}
+              >
+                <span>🧰</span>
+                <span>יש לך קופסת חומוס לפתיחה! ({profile.pendingChests})</span>
+              </button>
+            )}
+
+            <div className="summary-section" aria-label="סיכום איסופים">
+              <div className="summary-heading">מה לירוי אסף בריצה הזאת:</div>
+              <div className="summary-grid">
+                {COLLECTIBLE_ORDER.map((kind) => (
+                  <div key={kind} className="summary-item" id={`summary-${kind}`}>
+                    <img src={itemDataUrls[kind]} alt={COLLECTIBLE_META[kind].label} draggable={false} />
+                    <span className="summary-item-count">{stats.counts[kind]}</span>
+                    <span className="summary-item-name">{COLLECTIBLE_META[kind].label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
-        </div>
 
-        <div className="modal-actions">
-          <button type="button" id="play-again-btn" className="btn-primary" onClick={onReplay}>
-            <span>שחק שוב!</span>
-          </button>
-
-          <a
-            id="whatsapp-share-btn"
-            className="btn-whatsapp"
-            href={whatsappHref}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <WhatsAppIcon />
-            <span>אתגר בוואטסאפ</span>
-          </a>
-
-          <div className="start-dock">
-            <button type="button" id="gameover-shop-btn" className="btn-dock accent-gold" onClick={onOpenShop}>
-              <span>🛍️</span>
-              <span>חנות</span>
+          <div className="modal-actions gameover-actions-col">
+            <button type="button" id="play-again-btn" className="btn-primary" onClick={onReplay}>
+              <span>שחק שוב!</span>
             </button>
-            <button type="button" id="gameover-friends-btn" className="btn-dock accent-sky" onClick={onOpenFriends}>
-              <span>🏆</span>
-              <span>חברים</span>
-            </button>
-          </div>
 
-          {profile.isGuest && (
-            <button
-              type="button"
-              id="gameover-google-btn"
-              className="btn-google"
-              style={{ width: '100%' }}
-              onClick={() => void onGoogleSignIn()}
+            <a
+              id="whatsapp-share-btn"
+              className="btn-whatsapp"
+              href={whatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
             >
-              <GoogleGIcon />
-              <span>שמור שיא בענן עם Google</span>
-            </button>
-          )}
+              <WhatsAppIcon />
+              <span>אתגר בוואטסאפ</span>
+            </a>
 
-          <button type="button" id="gameover-home-btn" className="btn-secondary" onClick={onHome}>
-            מסך ראשי
-          </button>
+            <div className="start-dock">
+              <button type="button" id="gameover-shop-btn" className="btn-dock accent-gold" onClick={onOpenShop}>
+                <span>🛍️</span>
+                <span>חנות</span>
+              </button>
+              <button type="button" id="gameover-friends-btn" className="btn-dock accent-sky" onClick={onOpenFriends}>
+                <span>🏆</span>
+                <span>חברים</span>
+              </button>
+            </div>
+
+            {profile.isGuest && (
+              <button
+                type="button"
+                id="gameover-google-btn"
+                className="btn-google"
+                style={{ width: '100%' }}
+                onClick={() => void onGoogleSignIn()}
+              >
+                <GoogleGIcon />
+                <span>שמור שיא בענן עם Google</span>
+              </button>
+            )}
+
+            <button type="button" id="gameover-home-btn" className="btn-secondary" onClick={onHome}>
+              מסך ראשי
+            </button>
+          </div>
         </div>
       </div>
     </div>
