@@ -91,7 +91,7 @@ export function project(
   z: number,
   yWorld = 0
 ): ProjectedPoint {
-  const clampedZ = Math.max(-7, z);
+  const clampedZ = Math.max(-9.5, z);
   const p = proj.focal / (clampedZ + proj.focal);
   const pMin = proj.focal / (proj.zMax + proj.focal);
   const t = (p - pMin) / (1 - pMin);
@@ -364,18 +364,34 @@ export function renderGame(
     draw: () => {
       const ground = project(proj, player.laneX, 0, 0);
       const foot = project(proj, player.laneX, 0, player.y);
-      const baseHeight =
+      let drawGroundY = ground.y;
+      let drawFootY = foot.y;
+      let baseHeight =
         Math.min(proj.trackWidthBottom * 0.41, (proj.yPlayer - proj.yHorizon) * 0.32) * ground.scale;
+      let drawScale = ground.scale * proj.viewportScale;
+
+      if (state.isTitleDemo) {
+        // Showcase framing: keep Leroy 100% centered and unobstructed ABOVE the bottom CTA & dock
+        const showcaseGroundY = proj.isLandscape ? proj.height * 0.72 : proj.height * 0.64;
+        const lift = ground.y - foot.y;
+        drawGroundY = showcaseGroundY;
+        drawFootY = showcaseGroundY - lift;
+        baseHeight = proj.isLandscape
+          ? Math.min(proj.width * 0.23, proj.height * 0.38)
+          : Math.min(proj.width * 0.42, proj.height * 0.27);
+        drawScale = Math.max(0.65, baseHeight / 215);
+      }
+
       drawAnimatedLeroy(
         ctx,
         assets,
         player,
         state.equippedGear,
         foot.x,
-        ground.y,
-        foot.y,
+        drawGroundY,
+        drawFootY,
         baseHeight,
-        ground.scale * proj.viewportScale,
+        drawScale,
         time,
         state.isTitleDemo
       );
@@ -818,16 +834,16 @@ function drawPierDeck(
 ): void {
   const farLeft = project(proj, -1.5, proj.zMax, 0);
   const farRight = project(proj, 1.5, proj.zMax, 0);
-  const nearLeft = project(proj, -1.5, -5.5, 0);
-  const nearRight = project(proj, 1.5, -5.5, 0);
+  const nearLeft = project(proj, -1.5, -9, 0);
+  const nearRight = project(proj, 1.5, -9, 0);
 
   // Pier drop shadow over ocean
   ctx.fillStyle = env.nightFactor > 0.35 ? 'rgba(2, 6, 23, 0.62)' : 'rgba(7, 35, 62, 0.45)';
   ctx.beginPath();
   ctx.moveTo(farLeft.x - 10, farLeft.y);
   ctx.lineTo(farRight.x + 10, farRight.y);
-  ctx.lineTo(nearRight.x + 30 * proj.viewportScale, nearRight.y + 16);
-  ctx.lineTo(nearLeft.x - 30 * proj.viewportScale, nearLeft.y + 16);
+  ctx.lineTo(nearRight.x + 30 * proj.viewportScale, Math.max(nearRight.y + 16, proj.height + 40));
+  ctx.lineTo(nearLeft.x - 30 * proj.viewportScale, Math.max(nearLeft.y + 16, proj.height + 40));
   ctx.closePath();
   ctx.fill();
 
@@ -849,23 +865,23 @@ function drawPierDeck(
   ctx.beginPath();
   ctx.moveTo(farLeft.x, farLeft.y);
   ctx.lineTo(farRight.x, farRight.y);
-  ctx.lineTo(nearRight.x, nearRight.y);
-  ctx.lineTo(nearLeft.x, nearLeft.y);
+  ctx.lineTo(nearRight.x, Math.max(nearRight.y, proj.height + 40));
+  ctx.lineTo(nearLeft.x, Math.max(nearLeft.y, proj.height + 40));
   ctx.closePath();
   ctx.fill();
 
-  // Perspective wooden planks
+  // Perspective wooden planks extending past the full bottom edge
   const plankLen = 2.6;
-  const startIndex = Math.floor(distance / plankLen);
-  const endIndex = startIndex + Math.ceil(proj.zMax / plankLen) + 2;
+  const startIndex = Math.floor((distance - 9.5) / plankLen);
+  const endIndex = startIndex + Math.ceil((proj.zMax + 10) / plankLen) + 2;
 
   for (let i = startIndex; i < endIndex; i++) {
     const z0 = i * plankLen - distance;
     const z1 = (i + 1) * plankLen - distance;
-    if (z1 <= -5.5 || z0 >= proj.zMax) continue;
+    if (z1 <= -9 || z0 >= proj.zMax) continue;
 
-    const lz0 = project(proj, -1.5, Math.max(-5.5, z0), 0);
-    const rz0 = project(proj, 1.5, Math.max(-5.5, z0), 0);
+    const lz0 = project(proj, -1.5, Math.max(-9, z0), 0);
+    const rz0 = project(proj, 1.5, Math.max(-9, z0), 0);
     const lz1 = project(proj, -1.5, Math.min(proj.zMax, z1), 0);
     const rz1 = project(proj, 1.5, Math.min(proj.zMax, z1), 0);
 

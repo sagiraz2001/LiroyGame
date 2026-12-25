@@ -479,12 +479,12 @@ export function App() {
 
     const onTouchStart = (e: TouchEvent) => {
       if (activeModalRef.current !== 'none') return;
+      if (e.target !== canvas) return;
+      if (window.__LIROY_GAME__?.phase !== 'playing') return;
       const target = e.target as HTMLElement | null;
-      if (target && target.closest('button')) return;
+      if (target && target.closest('button, a, input, [role="button"]')) return;
 
-      if (window.__LIROY_GAME__?.phase === 'playing') {
-        e.preventDefault();
-      }
+      e.preventDefault();
       if (activeTouchId !== null || e.changedTouches.length === 0) return;
       const touch = e.changedTouches[0];
       activeTouchId = touch.identifier;
@@ -495,9 +495,9 @@ export function App() {
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (window.__LIROY_GAME__?.phase === 'playing') {
-        e.preventDefault();
-      }
+      if (window.__LIROY_GAME__?.phase !== 'playing') return;
+      if (e.target !== canvas) return;
+      e.preventDefault();
       if (activeTouchId === null) return;
       for (let i = 0; i < e.changedTouches.length; i++) {
         const touch = e.changedTouches[i];
@@ -841,6 +841,10 @@ export function App() {
     engineRef.current?.setCameraZoom(next);
   };
 
+  useEffect(() => {
+    setOrientationHint(null);
+  }, [viewport.isLandscape]);
+
   const handleToggleOrientation = async () => {
     const res = await toggleOrientationMode(viewport.isLandscape);
     if (!res.ok && res.fallbackHint) {
@@ -851,7 +855,7 @@ export function App() {
       orientationTimerRef.current = window.setTimeout(() => {
         setOrientationHint(null);
         orientationTimerRef.current = null;
-      }, 4500);
+      }, 6000);
     }
   };
 
@@ -878,9 +882,28 @@ export function App() {
           className="orientation-toast"
           id="orientation-toast"
           role="status"
-          onClick={() => setOrientationHint(null)}
+          dir="rtl"
         >
           <span>{orientationHint}</span>
+          <div className="orientation-toast-actions">
+            <button
+              type="button"
+              id="orientation-toast-zoom-btn"
+              className="orientation-toast-zoom-btn"
+              onClick={() => {
+                handleToggleCameraZoom();
+              }}
+            >
+              {cameraZoom === 'compact' ? 'מעבר לתצוגה רגילה' : 'מעבר לתצוגה רחבה'}
+            </button>
+            <button
+              type="button"
+              className="orientation-toast-close-btn"
+              onClick={() => setOrientationHint(null)}
+            >
+              הבנתי
+            </button>
+          </div>
         </div>
       )}
 

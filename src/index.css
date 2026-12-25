@@ -40,37 +40,62 @@ body,
 #root {
   width: 100%;
   height: 100%;
+  min-height: 100lvh;
   margin: 0;
   padding: 0;
   overflow: hidden;
-  position: fixed;
-  inset: 0;
   font-family: var(--font-main);
   color: var(--text-main);
   background-color: #0B0F17;
-  touch-action: none;
   overscroll-behavior: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
 
+button,
+a,
+input,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+svg.ui-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  max-width: 48px;
+  max-height: 48px;
+}
+
 .app-shell {
   position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
-  height: 100lvh;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 100lvh;
+  padding: 0;
+  margin: 0;
   overflow: hidden;
-  touch-action: none;
   background-color: #0B0F17;
 }
 
 .game-canvas {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: block;
   width: 100%;
   height: 100%;
+  min-height: 100lvh;
+  padding: 0;
+  margin: 0;
   touch-action: none;
+  z-index: 1;
 }
 
 /* ============ Tactile Kinetic Buttons ============ */
@@ -2057,12 +2082,23 @@ body,
 
 /* ============ Live Stage Start, Radial HUD Rings, Tutorial Prompt, Rival Pill, Next Goal & Chest ============ */
 .start-screen.live-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding-top: max(10px, var(--safe-top));
+  padding-bottom: max(12px, var(--safe-bottom));
+  padding-left: max(12px, var(--safe-left));
+  padding-right: max(12px, var(--safe-right));
   background: linear-gradient(
     180deg,
-    rgba(6, 13, 28, 0.72) 0%,
-    rgba(6, 13, 28, 0.08) 38%,
-    rgba(6, 13, 28, 0.12) 64%,
-    rgba(6, 13, 28, 0.86) 100%
+    rgba(11, 15, 23, 0.72) 0%,
+    rgba(11, 15, 23, 0.04) 26%,
+    rgba(11, 15, 23, 0.04) 68%,
+    rgba(11, 15, 23, 0.78) 100%
   );
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -2076,23 +2112,85 @@ body,
   display: flex;
   flex-direction: column;
   gap: 8px;
+  pointer-events: auto;
 }
 
 .hero-title-banner {
   text-align: center;
-  padding: 6px 12px;
-  border-radius: 16px;
-  background: rgba(8, 17, 34, 0.62);
-  border: 1px solid rgba(34, 211, 238, 0.25);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  padding: 7px 12px 8px;
+  border-radius: 14px;
+  background: rgba(19, 26, 38, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 10px 26px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.hero-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hero-subtitle {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #94a3b8;
 }
 
 .highscore-inline-chip {
-  margin-top: 4px;
-  font-size: 0.82rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(11, 15, 23, 0.76);
+  border: 1px solid rgba(255, 184, 0, 0.35);
+  font-size: 0.78rem;
   font-weight: 800;
-  color: #fef08a;
+  color: #fde68a;
+}
+
+.rank-inline-chip {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 4px 10px 5px;
+  border-radius: 11px;
+  background: rgba(11, 15, 23, 0.82);
+  border: 1.5px solid #00D4FF;
+  color: #f8fafc;
+  font-size: 0.75rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.rank-chip-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rank-chip-xp-track {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.rank-chip-xp-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #00D4FF, #38bdf8);
+  transition: width 220ms ease;
 }
 
 .start-dock.four-col {
@@ -2101,8 +2199,9 @@ body,
 
 .start-dock.four-col .btn-dock {
   flex-direction: column;
-  gap: 2px;
-  padding: 8px 4px;
+  gap: 3px;
+  min-height: 46px;
+  padding: 7px 4px;
   font-size: 0.74rem;
 }
 
@@ -2626,20 +2725,54 @@ body,
 /* ============ Orientation Toast ============ */
 .orientation-toast {
   position: fixed;
-  bottom: calc(var(--safe-bottom) + 18px);
+  top: calc(max(12px, var(--safe-top)) + 58px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: 60;
-  max-width: min(92vw, 420px);
-  padding: 10px 16px;
-  border-radius: 12px;
-  background: rgba(11, 15, 23, 0.94);
-  border: 1.5px solid #00d4ff;
+  z-index: 80;
+  width: min(92vw, 410px);
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(19, 26, 38, 0.96);
+  border: 1.5px solid #00D4FF;
   color: #f8fafc;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 800;
   text-align: center;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.62);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.orientation-toast-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.orientation-toast-zoom-btn {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 212, 255, 0.6);
+  background: rgba(0, 212, 255, 0.16);
+  color: #e0f2fe;
+  font-family: var(--font-main);
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.orientation-toast-close-btn {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(11, 15, 23, 0.72);
+  color: #cbd5e1;
+  font-family: var(--font-main);
+  font-size: 0.74rem;
+  font-weight: 700;
   cursor: pointer;
 }
 
@@ -2893,22 +3026,9 @@ body,
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
-  margin-top: 6px;
-}
-
-.rank-inline-chip {
-  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: rgba(19, 26, 38, 0.88);
-  border: 1.5px solid #00D4FF;
-  color: #f8fafc;
-  font-size: 0.78rem;
-  font-weight: 800;
-  cursor: pointer;
+  gap: 8px;
+  margin-top: 5px;
 }
 
 .start-cta-row {

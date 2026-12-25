@@ -34,8 +34,8 @@ export async function toggleOrientationMode(
 ): Promise<OrientationToggleResult> {
   const target: 'landscape' | 'portrait' = currentlyLandscape ? 'portrait' : 'landscape';
   const fallbackHint = currentlyLandscape
-    ? 'סובב את הטלפון לאורך — המשחק יתאים את עצמו אוטומטית 📱↕️'
-    : 'סובב את הטלפון לרוחב — המשחק יתאים את עצמו אוטומטית 📱↪️';
+    ? 'סובב את הטלפון לאורך — המשחק יתאים את עצמו אוטומטית'
+    : 'סובב את הטלפון לרוחב — המשחק יתאים את עצמו אוטומטית';
 
   if (typeof window === 'undefined' || typeof screen === 'undefined') {
     return { ok: false, fallbackHint };

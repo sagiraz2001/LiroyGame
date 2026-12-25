@@ -37,7 +37,7 @@ function RadialRing({
       title={label}
       aria-label={label}
     >
-      <svg viewBox="0 0 36 36" className="radial-svg" aria-hidden="true">
+      <svg width={34} height={34} viewBox="0 0 36 36" className="radial-svg" aria-hidden="true">
         <circle cx="18" cy="18" r={r} className="radial-track" />
         <circle
           cx="18"

@@ -463,6 +463,12 @@ export interface LiroyDebugHandle {
     viewportScale: number;
     cameraZoom: CameraZoomMode;
     leroyHeightPx: number;
+    leroyBounds?: {
+      top: number;
+      bottom: number;
+      left: number;
+      right: number;
+    };
     forwardVisibilityRatio: number;
   };
   obstacleCount: number;

@@ -207,26 +207,36 @@ export function StartScreen({
         )}
 
         <div className="hero-title-banner">
-          <h1 className="game-title">לירוי ראן: מרוץ החומוס והדגים</h1>
+          <div className="hero-title-row">
+            <h1 className="game-title">לירוי ראן</h1>
+            <span className="hero-subtitle">מרוץ החומוס והדגים</span>
+          </div>
           <div className="hero-chips-row">
             <div className="highscore-inline-chip" id="start-highscore">
-              <TrophyIcon />
+              <TrophyIcon size={17} color="#FFB800" />
               <span className="tabular-nums">
                 שיא: {profile.highScore.toLocaleString('he-IL')} · {profile.bestDistance} מ׳
               </span>
             </div>
             {(() => {
               const rank = getRankInfo(profile.xp ?? 0);
+              const pct = Math.round(rank.progressRatio * 100);
               return (
                 <button
                   type="button"
+                  id="start-rank-chip"
                   className="rank-inline-chip"
                   onClick={onOpenProfile}
                   style={{ borderColor: rank.badgeColor }}
                 >
-                  <CrownIcon size={14} color={rank.badgeColor} />
-                  <span>
-                    דרגה {rank.tier} · {rank.title}
+                  <span className="rank-chip-top">
+                    <CrownIcon size={15} color={rank.badgeColor} />
+                    <span>
+                      דרגה {rank.tier} · {rank.title}
+                    </span>
+                  </span>
+                  <span className="rank-chip-xp-track" aria-hidden="true">
+                    <span className="rank-chip-xp-fill" style={{ width: `${pct}%` }} />
                   </span>
                 </button>
               );

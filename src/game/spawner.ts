@@ -48,7 +48,7 @@ export class Spawner {
   private rng: SeededRng | null = null;
 
   private rand(): number {
-    return this.rng ? this.rng.next() : this.rand();
+    return this.rng ? this.rng.next() : Math.random();
   }
 
   private pickItem<T>(arr: readonly T[]): T {

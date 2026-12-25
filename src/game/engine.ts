@@ -352,8 +352,21 @@ export class GameEngine {
   public handleResize(): void {
     const container = this.canvas.parentElement ?? this.canvas;
     const rect = container.getBoundingClientRect();
-    const w = Math.max(1, rect.width || window.innerWidth);
-    const h = Math.max(1, rect.height || window.innerHeight);
+    const docEl = document.documentElement;
+    const w = Math.max(
+      1,
+      Math.round(rect.width),
+      container.clientWidth || 0,
+      window.innerWidth || 0,
+      docEl?.clientWidth || 0
+    );
+    const h = Math.max(
+      1,
+      Math.round(rect.height),
+      container.clientHeight || 0,
+      window.innerHeight || 0,
+      docEl?.clientHeight || 0
+    );
     this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     this.width = w;
     this.height = h;
@@ -489,7 +502,11 @@ export class GameEngine {
     forceTutorial = false,
     options?: { mode?: RunMode; duelTarget?: DuelTarget | null }
   ): void {
-    this.sound.unlock();
+    try {
+      this.sound.unlock();
+    } catch {
+      // Never block starting a run if WebAudio is temporarily unavailable
+    }
     this.mode = options?.mode ?? 'normal';
     this.duelTarget = options?.duelTarget ?? null;
     this.spawner.reset(this.mode === 'daily_challenge' ? getTodaySeedKey() : undefined);
@@ -571,7 +588,11 @@ export class GameEngine {
         this.distance = qaDist;
         this.runTime = Math.min(180, qaDist / 26);
         this.nextMilestone = (Math.floor(qaDist / MILESTONE_STEP) + 1) * MILESTONE_STEP;
-        this.nextGoldenRushDist = (Math.floor(qaDist / MILESTONE_STEP) + 1) * MILESTONE_STEP;
+        this.nextSeagullDist = (Math.floor(qaDist / SEAGULL_EVENT_STEP) + 1) * SEAGULL_EVENT_STEP;
+        const nextOdd500 =
+          Math.floor((qaDist + MILESTONE_STEP) / (MILESTONE_STEP * 2)) * (MILESTONE_STEP * 2) +
+          MILESTONE_STEP;
+        this.nextGoldenRushDist = nextOdd500;
         this.spawner.syncDistance(qaDist);
       } else {
         this.spawner.seedOpening(this.collectibles);
@@ -968,17 +989,18 @@ export class GameEngine {
     const feverActive = this.feverTimer > 0;
     this.sound.setTempoScale(1 + speedRatio * 0.1 + (feverActive ? 0.07 : turboActive ? 0.08 : 0));
 
-    // 500m Golden Fish Rush — only triggers when no boost is active and global cooldown is clear
+    // 500m / 1500m / 2500m Golden Fish Rush — never overlaps 1,000m Seagull Attack
     if (
       this.distance >= this.nextGoldenRushDist &&
+      this.seagullTimer <= 0 &&
       !this.isAnyTimedBuffActive() &&
       !this.isAnyProtectionActive() &&
       !this.isGlobalBoostCooldownActive()
     ) {
-      this.nextGoldenRushDist += MILESTONE_STEP;
+      this.nextGoldenRushDist += MILESTONE_STEP * 2;
       this.goldenRushTimer = GOLDEN_RUSH_DURATION;
       this.sound.playFever();
-      this.showEventBanner('🐟 גשם של דגים מוזהבים!');
+      this.showEventBanner('גשם של דגים מוזהבים!');
     }
 
     // Record Gate Celebration!
@@ -989,19 +1011,23 @@ export class GameEngine {
     ) {
       this.recordGateCleared = true;
       this.sound.playNewHighScore();
-      this.showEventBanner('🎉 שברת שיא חדש!');
+      if (this.seagullTimer <= 0) {
+        this.showEventBanner('שברת שיא חדש!');
+      }
       const proj = this.getProjection(0);
       const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.9);
       this.spawnBurst(pPos.x, pPos.y, 12, ['#facc15', '#22d3ee', '#22c55e'], 'star');
     }
 
-    // Major 500m Coin Milestones (no noisy 100m/200m spam!)
+    // Major 500m Coin Milestones (no noisy 100m/200m spam, never overwrites Seagull alert!)
     if (this.distance >= this.nextMilestone) {
       const m = this.nextMilestone;
       this.nextMilestone += MILESTONE_STEP;
-      this.addCoinDelta(25);
+      this.addCoinDelta(15);
       this.sound.playCoin();
-      this.showEventBanner(`🏁 ${m} מ׳! +25 🪙`);
+      if (this.seagullTimer <= 0) {
+        this.showEventBanner(`${m} מ׳! +15 מטבעות`);
+      }
     }
 
     if (this.bufferedAction) {
@@ -2269,8 +2295,19 @@ export class GameEngine {
       get viewport() {
         const proj = engine.getProjection(0);
         const ground = project(proj, engine.player.laneX, 0, 0);
-        const leroyHeightPx =
-          Math.min(proj.trackWidthBottom * 0.41, (proj.yPlayer - proj.yHorizon) * 0.32) * ground.scale;
+        const isTitle = engine.phase === 'start';
+        const leroyHeightPx = isTitle
+          ? proj.isLandscape
+            ? Math.min(proj.width * 0.23, proj.height * 0.38)
+            : Math.min(proj.width * 0.42, proj.height * 0.27)
+          : Math.min(proj.trackWidthBottom * 0.41, (proj.yPlayer - proj.yHorizon) * 0.32) *
+            ground.scale;
+        const groundY = isTitle
+          ? proj.isLandscape
+            ? proj.height * 0.72
+            : proj.height * 0.64
+          : ground.y;
+        const leroyW = leroyHeightPx * 0.72;
         return {
           width: Math.round(engine.width),
           height: Math.round(engine.height),
@@ -2278,6 +2315,12 @@ export class GameEngine {
           viewportScale: Number(proj.viewportScale.toFixed(3)),
           cameraZoom: engine.cameraZoom,
           leroyHeightPx: Math.round(leroyHeightPx),
+          leroyBounds: {
+            top: Math.round(groundY - leroyHeightPx),
+            bottom: Math.round(groundY),
+            left: Math.round(ground.x - leroyW / 2),
+            right: Math.round(ground.x + leroyW / 2),
+          },
           forwardVisibilityRatio: Number(((proj.yPlayer - proj.yHorizon) / Math.max(1, engine.height)).toFixed(3)),
         };
       },
