@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useModalMotionClass } from './AnimatedModal';
 import { drawShopPreviewLeroy } from '../game/animation';
 import { GameAssets } from '../game/assets';
 import {
@@ -183,8 +184,9 @@ export function ShopModal({
     }
   };
 
+  const motionClass = useModalMotionClass();
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="החנות של לירוי">
+    <div className={`modal-backdrop ${motionClass}`} role="dialog" aria-modal="true" aria-label="החנות של לירוי">
       <div className="modal-card wide" id="shop-modal">
         <div className="modal-header-row">
           <h2 className="modal-title">
@@ -230,12 +232,13 @@ export function ShopModal({
           <div className="shop-preview-col">
             <div className="shop-preview-wrap">
               <canvas ref={canvasRef} className="shop-preview-canvas" id="shop-preview-canvas" />
-              <div className="shop-wallet-chip" id="shop-wallet-balance">
+              <div key={`coins-${profile.coinsBalance}`} className="shop-wallet-chip balance-pop" id="shop-wallet-balance">
                 <img src={assets.coinDataUrl} alt="" draggable={false} />
                 <span className="tabular-nums">{profile.coinsBalance.toLocaleString('he-IL')}</span>
               </div>
               <div
-                className="shop-wallet-chip"
+                key={`fish-${profile.fishBalance ?? 0}`}
+                className="shop-wallet-chip balance-pop"
                 id="shop-fish-balance"
                 style={{
                   left: 'auto',
@@ -248,7 +251,7 @@ export function ShopModal({
                 <span className="tabular-nums">{(profile.fishBalance ?? 0).toLocaleString('he-IL')}</span>
               </div>
               {previewSkinItem && (
-                <div className="shop-preview-label" id="shop-preview-skin-name">
+                <div key={previewSkinItem.id} className="shop-preview-label shop-preview-pop" id="shop-preview-skin-name">
                   <span>{previewSkinItem.name}</span>
                   <span className={`shop-preview-badge ${isPreviewSkinEquipped ? 'active' : ''}`}>
                     {isPreviewSkinEquipped ? 'פעיל' : 'תצוגה'}
@@ -271,9 +274,10 @@ export function ShopModal({
               aria-selected={category === cat.id}
               id={`shop-tab-${cat.id}`}
               className={`shop-tab ${category === cat.id ? 'active' : ''}`}
-              onClick={() => {
+              onClick={(e) => {
                 setCategory(cat.id);
                 setFeedback(null);
+                e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
               }}
             >
               {cat.id === 'outfit' ? (
@@ -296,7 +300,7 @@ export function ShopModal({
           ))}
         </div>
 
-        <div className="shop-items-list">
+        <div className="shop-items-list tab-panel-animate" key={category}>
           {category === 'fish_market' && (
             <div className="fish-market-wrap" id="fish-market-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {chestReward && (

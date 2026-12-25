@@ -18,6 +18,7 @@ import { ensureTodayWordHunt } from '../services/profileService';
 import { getWordHuntStreakReward } from '../game/shopCatalog';
 import { getTimeUntilWeeklyReset } from '../services/rankService';
 import { CheckIcon, CrownIcon, FlameIcon, SparkleIcon, TargetIcon, TrophyIcon } from './Icons';
+import { useModalMotionClass } from './AnimatedModal';
 
 interface MissionsModalProps {
   profile: PlayerProfile;
@@ -89,8 +90,9 @@ export function MissionsModal({
     return missionSortRank(readyA, maxedA) - missionSortRank(readyB, maxedB);
   });
 
+  const motionClass = useModalMotionClass();
   return (
-    <div className="modal-backdrop" dir="rtl" onClick={onClose}>
+    <div className={`modal-backdrop ${motionClass}`} dir="rtl" onClick={onClose}>
       <div
         className="modal-card missions-modal arcade-modal"
         id="missions-modal"

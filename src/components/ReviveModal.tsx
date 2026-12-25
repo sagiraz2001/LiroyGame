@@ -1,3 +1,4 @@
+import { useModalMotionClass } from './AnimatedModal';
 import { FishIcon, ShieldIcon } from './Icons';
 
 interface ReviveModalProps {
@@ -27,6 +28,7 @@ export function ReviveModal({
   onReviveWithCoins,
   onDecline,
 }: ReviveModalProps) {
+  const motionClass = useModalMotionClass();
   const hasToken = reviveTokens > 0;
   const canFish = fishBalance >= fishCost;
   const canCoins = totalCoins >= coinCost;
@@ -34,7 +36,7 @@ export function ReviveModal({
   const pct = Math.max(0, Math.min(100, (timeLeft / 4) * 100));
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="הזדמנות שנייה">
+    <div className={`modal-backdrop ${motionClass}`} role="dialog" aria-modal="true" aria-label="הזדמנות שנייה">
       <div className="modal-card" id="revive-modal">
         <div className="revive-badge">⚡ הזדמנות שנייה!</div>
         <h2 className="modal-title" style={{ textAlign: 'center' }}>

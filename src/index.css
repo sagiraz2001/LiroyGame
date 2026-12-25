@@ -26,6 +26,18 @@
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --font-main: 'Rubik', 'Heebo', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Global Motion Design System Tokens */
+  --dur-press: 95ms;
+  --dur-release: 180ms;
+  --dur-tab: 200ms;
+  --dur-modal-in: 240ms;
+  --dur-modal-out: 170ms;
+  --dur-screen: 260ms;
+  --dur-bar: 380ms;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
 }
 
 *,
@@ -118,16 +130,23 @@ svg.ui-icon {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: transform 90ms ease, box-shadow 90ms ease, filter 120ms ease;
+  transition:
+    transform var(--dur-release) var(--ease-spring),
+    box-shadow var(--dur-press) ease,
+    filter 120ms ease;
 }
 
-.btn-primary:hover {
-  filter: brightness(1.06);
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover {
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+  }
 }
 
 .btn-primary:active {
-  transform: translateY(2px);
+  transform: translateY(2px) scale(0.97);
+  transition-duration: var(--dur-press);
+  transition-timing-function: ease-out;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.3),
     0 2px 0 #9A4800,
@@ -148,15 +167,22 @@ svg.ui-icon {
     inset 0 1px 0 var(--bevel-top),
     0 3px 0 #070A10;
   cursor: pointer;
-  transition: transform 90ms ease, border-color 140ms ease, background 140ms ease;
+  transition:
+    transform var(--dur-release) var(--ease-spring),
+    border-color 140ms ease,
+    background 140ms ease;
 }
 
-.btn-secondary:hover {
-  border-color: rgba(0, 212, 255, 0.48);
+@media (hover: hover) and (pointer: fine) {
+  .btn-secondary:hover {
+    border-color: rgba(0, 212, 255, 0.48);
+  }
 }
 
 .btn-secondary:active {
-  transform: translateY(2px);
+  transform: translateY(2px) scale(0.97);
+  transition-duration: var(--dur-press);
+  transition-timing-function: ease-out;
   box-shadow:
     inset 0 1px 0 var(--bevel-top),
     0 1px 0 #070A10;
@@ -221,8 +247,8 @@ svg.ui-icon {
   border-radius: 13px;
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   color: #f8fafc;
   display: inline-flex;
   align-items: center;
@@ -273,8 +299,8 @@ svg.ui-icon {
   padding: 7px 12px;
   border-radius: 999px;
   background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--glass-border);
   color: var(--text-main);
   font-family: var(--font-main);
@@ -338,8 +364,8 @@ svg.ui-icon {
   border: 1px solid var(--glass-border);
   border-radius: 999px;
   background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   color: var(--text-main);
   font-family: var(--font-main);
   font-weight: 700;
@@ -526,8 +552,8 @@ svg.ui-icon {
   border: 1px solid var(--glass-border);
   border-radius: 15px;
   background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   color: var(--text-main);
   font-family: var(--font-main);
   font-weight: 800;
@@ -575,8 +601,8 @@ svg.ui-icon {
 .legend-card {
   width: 100%;
   background: var(--glass-bg);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--glass-border);
   border-radius: 18px;
   padding: 9px 10px;
@@ -675,8 +701,8 @@ svg.ui-icon {
   padding: 6px 10px;
   border-radius: 13px;
   background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--glass-border);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
   min-width: 0;
@@ -705,8 +731,8 @@ svg.ui-icon {
   padding: 6px 9px;
   border-radius: 13px;
   background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid rgba(250, 204, 21, 0.48);
   color: #fef08a;
   font-weight: 900;
@@ -818,8 +844,8 @@ svg.ui-icon {
 .fever-meter,
 .turbo-meter {
   background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--glass-border);
   border-radius: 14px;
   padding: 6px 11px;
@@ -918,6 +944,8 @@ svg.ui-icon {
   width: min(94vw, 420px);
   max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 24px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background: #131A26;
   border: 1.5px solid rgba(255, 255, 255, 0.14);
   border-radius: 18px;
@@ -4685,8 +4713,10 @@ svg.ui-icon {
   cursor: pointer;
 }
 
-.profile-logout-ghost-btn:hover {
-  background: rgba(255, 59, 92, 0.16);
+@media (hover: hover) and (pointer: fine) {
+  .profile-logout-ghost-btn:hover {
+    background: rgba(255, 59, 92, 0.16);
+  }
 }
 
 .global-rank-hero-card {
@@ -4787,4 +4817,336 @@ svg.ui-icon {
 .career-row:last-child {
   border-bottom: none;
   padding-bottom: 0;
+}
+
+/* ==========================================================================
+   GLOBAL GPU-ONLY MOTION SYSTEM & MICRO-INTERACTIONS
+   ========================================================================== */
+
+/* 1. Modal & Sheet Enter / Exit Choreography (GPU transform + opacity ONLY) */
+.modal-backdrop {
+  opacity: 0;
+  transition: opacity var(--dur-modal-in) var(--ease-out-expo);
+  will-change: opacity;
+}
+
+.modal-backdrop.is-entering {
+  opacity: 0;
+}
+
+.modal-backdrop.is-open {
+  opacity: 1;
+}
+
+.modal-backdrop.is-exiting {
+  opacity: 0;
+  pointer-events: none !important;
+  transition: opacity var(--dur-modal-out) var(--ease-exit);
+}
+
+.modal-backdrop.is-exiting *,
+.modal-card.is-exiting,
+.modal-card.is-exiting * {
+  pointer-events: none !important;
+}
+
+.modal-card {
+  opacity: 0;
+  transform: translate3d(0, 16px, 0) scale(0.96);
+  transition:
+    opacity var(--dur-modal-in) var(--ease-out-expo),
+    transform var(--dur-modal-in) var(--ease-out-expo);
+  will-change: transform, opacity;
+}
+
+.modal-backdrop.is-entering .modal-card,
+.modal-card.is-entering {
+  opacity: 0;
+  transform: translate3d(0, 16px, 0) scale(0.96);
+}
+
+.modal-backdrop.is-open .modal-card,
+.modal-card.is-open {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.modal-backdrop.is-exiting .modal-card,
+.modal-card.is-exiting {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0) scale(0.97);
+  transition:
+    opacity var(--dur-modal-out) var(--ease-exit),
+    transform var(--dur-modal-out) var(--ease-exit);
+}
+
+/* 2. Screen Transitions: Start <-> Gameplay HUD <-> Game Over */
+.start-screen.live-stage {
+  transition: opacity var(--dur-screen) var(--ease-out-expo);
+}
+
+.start-screen.live-stage .start-top-cluster,
+.start-screen.live-stage .start-bottom-zone {
+  transition:
+    transform var(--dur-screen) var(--ease-out-expo),
+    opacity var(--dur-screen) var(--ease-out-expo);
+  will-change: transform, opacity;
+}
+
+.start-screen.live-stage.is-leaving {
+  opacity: 0;
+  pointer-events: none !important;
+}
+
+.start-screen.live-stage.is-leaving * {
+  pointer-events: none !important;
+}
+
+.start-screen.live-stage.is-leaving .start-top-cluster {
+  transform: translate3d(0, -14px, 0);
+  opacity: 0;
+}
+
+.start-screen.live-stage.is-leaving .start-bottom-zone {
+  transform: translate3d(0, 22px, 0);
+  opacity: 0;
+}
+
+@keyframes hudEnterGlide {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.hud-overlay.is-entering {
+  animation: hudEnterGlide 220ms var(--ease-out-expo) both;
+}
+
+/* Staggered Game Over Entrance (< 320ms total) */
+@keyframes gameOverSectionIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.gameover-stagger > * {
+  opacity: 0;
+  animation: gameOverSectionIn 210ms var(--ease-out-expo) forwards;
+}
+
+.gameover-stagger > *:nth-child(1) { animation-delay: 0ms; }
+.gameover-stagger > *:nth-child(2) { animation-delay: 35ms; }
+.gameover-stagger > *:nth-child(3) { animation-delay: 70ms; }
+.gameover-stagger > *:nth-child(4) { animation-delay: 105ms; }
+.gameover-stagger > *:nth-child(5) { animation-delay: 140ms; }
+.gameover-stagger > *:nth-child(6) { animation-delay: 175ms; }
+.gameover-stagger > *:nth-child(7) { animation-delay: 210ms; }
+
+/* 3. Universal Tactile Press/Release Physics */
+.icon-btn,
+.close-btn,
+.btn-dock,
+.shop-tab,
+.shop-buy-btn,
+.mission-claim-cta,
+.btn-whatsapp,
+.btn-daily-challenge,
+.profile-chip-btn,
+.wallet-pill-btn,
+.preruns-pill,
+.toggle-pill,
+.pause-track-chip,
+.shop-preview-btn,
+.chest-open-btn,
+.friend-action-btn {
+  transition:
+    transform var(--dur-release) var(--ease-spring),
+    opacity var(--dur-tab) ease,
+    border-color var(--dur-tab) ease,
+    background-color var(--dur-tab) ease;
+}
+
+.icon-btn:active,
+.close-btn:active,
+.btn-dock:active,
+.shop-tab:active,
+.shop-buy-btn:active,
+.mission-claim-cta:active,
+.btn-whatsapp:active,
+.btn-daily-challenge:active,
+.profile-chip-btn:active,
+.wallet-pill-btn:active,
+.preruns-pill:active,
+.toggle-pill:active,
+.pause-track-chip:active,
+.shop-preview-btn:active,
+.chest-open-btn:active,
+.friend-action-btn:active {
+  transform: translateY(2px) scale(0.97) !important;
+  transition-duration: var(--dur-press) !important;
+  transition-timing-function: ease-out !important;
+}
+
+/* 4. Smooth Tab Panel Crossfade & Scroll Containment */
+@keyframes tabPanelIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.tab-panel-animate {
+  animation: tabPanelIn 180ms var(--ease-out-expo) both;
+}
+
+@keyframes previewPopIn {
+  from {
+    opacity: 0.45;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.shop-preview-pop {
+  animation: previewPopIn 180ms var(--ease-spring) both;
+}
+
+.shop-tabs,
+.missions-tabs,
+.friends-tabs,
+.modal-body {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 5. GPU Progress Bars (scaleX with RTL right origin) & Balance Pop */
+.bar-fill-gpu {
+  transform-origin: right center;
+  transition: transform var(--dur-bar) var(--ease-out-expo);
+  will-change: transform;
+}
+
+@keyframes balancePop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+
+.balance-pop {
+  animation: balancePop 260ms var(--ease-spring);
+}
+
+/* 6. Smooth Toggle Switch Thumb */
+.ui-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 2px;
+  cursor: pointer;
+  transition: background-color 180ms ease, border-color 180ms ease;
+  flex-shrink: 0;
+}
+
+.ui-switch.on {
+  background: rgba(0, 212, 255, 0.35);
+  border-color: #00D4FF;
+}
+
+.ui-switch-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #f8fafc;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--dur-release) var(--ease-spring), background-color 180ms ease;
+}
+
+[dir="rtl"] .ui-switch.on .ui-switch-thumb {
+  transform: translate3d(-20px, 0, 0);
+  background: #00D4FF;
+}
+
+/* 7. Toast & Word-Hunt Pill Smooth Slide-In */
+@keyframes toastSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, -14px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+.achievement-toast {
+  animation: toastSlideIn 240ms var(--ease-spring) both;
+}
+
+@keyframes wordHuntPillIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.hud-word-hunt-popup {
+  animation: wordHuntPillIn 220ms var(--ease-spring) both;
+}
+
+/* 8. Accessibility: Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  .modal-backdrop,
+  .modal-card,
+  .start-screen.live-stage,
+  .start-screen.live-stage .start-top-cluster,
+  .start-screen.live-stage .start-bottom-zone,
+  .hud-overlay.is-entering,
+  .gameover-stagger > *,
+  .tab-panel-animate,
+  .shop-preview-pop,
+  .achievement-toast,
+  .hud-word-hunt-popup,
+  .bar-fill-gpu,
+  .ui-switch-thumb,
+  .btn-primary,
+  .btn-secondary,
+  .icon-btn,
+  .btn-dock,
+  .shop-tab {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 90ms !important;
+    transform: none !important;
+  }
+  .modal-backdrop.is-open .modal-card,
+  .modal-card.is-open {
+    transform: none !important;
+  }
 }

@@ -338,7 +338,8 @@ export function renderGame(
           drawFootY + 4 * drawScale,
           drawScale,
           state.equippedHoverboard ?? 'board_classic',
-          time
+          time,
+          player.tilt
         );
       }
 
@@ -2313,46 +2314,145 @@ function drawHoverboardUnderLeroy(
   y: number,
   scale: number,
   boardId: string,
-  time: number
+  time: number,
+  tilt = 0
 ): void {
-  let primary = '#F59E0B';
-  let accent = '#FEF3C7';
+  let rail = '#F59E0B';
+  let side = '#92400E';
+  let deck = '#27272A';
+  let stripe = '#FEF3C7';
+  let glow = '#FBBF24';
+
   if (boardId === 'board_cyber') {
-    primary = '#00D4FF';
-    accent = '#BAE6FD';
+    rail = '#00D4FF';
+    side = '#0E7490';
+    deck = '#0F172A';
+    stripe = '#67E8F9';
+    glow = '#22D3EE';
   } else if (boardId === 'board_eggplant') {
-    primary = '#A855F7';
-    accent = '#F472B6';
+    rail = '#C084FC';
+    side = '#581C87';
+    deck = '#2E1065';
+    stripe = '#F472B6';
+    glow = '#E879F9';
   } else if (boardId === 'board_royal') {
-    primary = '#FFB800';
-    accent = '#FEF08A';
+    rail = '#FFB800';
+    side = '#9A4800';
+    deck = '#1E1B4B';
+    stripe = '#FEF08A';
+    glow = '#FACC15';
   }
-  const bob = Math.sin(time * 10) * 2.5 * scale;
-  const bw = 74 * scale;
-  const bh = 16 * scale;
+
+  const bob = Math.sin(time * 9.5) * 2.8 * scale;
+  const pulse = 0.72 + Math.sin(time * 16) * 0.28;
+  const len = 94 * scale;
+  const wid = 32 * scale;
+  const thick = 7 * scale;
 
   ctx.save();
   ctx.translate(x, y + bob);
-  // Subtle thruster glow
-  ctx.fillStyle = primary;
-  ctx.globalAlpha = 0.28;
-  ctx.beginPath();
-  ctx.ellipse(0, 6 * scale, bw * 0.62, bh * 0.65, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.globalAlpha = 1;
+  // Dynamic banking + slight surfboard stance yaw
+  ctx.rotate(tilt * 0.28 - 0.16);
 
-  ctx.fillStyle = primary;
-  ctx.strokeStyle = '#0B0F17';
-  ctx.lineWidth = Math.max(1.8, 2.5 * scale);
-  ctx.beginPath();
-  ctx.roundRect(-bw / 2, -bh / 2, bw, bh, bh / 2);
+  // 1. Ground levitation glow & twin thruster cones (positioned below the 3D extruded rim)
+  ctx.save();
+  for (const tx of [-len * 0.24, len * 0.24]) {
+    const podY = wid * 0.52 + thick * 0.55;
+    const grad = ctx.createRadialGradient(tx, podY + 8 * scale, 1 * scale, tx, podY + 8 * scale, 22 * scale);
+    grad.addColorStop(0, '#FFFFFF');
+    grad.addColorStop(0.28, glow);
+    grad.addColorStop(0.65, `${glow}66`);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.globalAlpha = 0.85 * pulse;
+    ctx.beginPath();
+    ctx.ellipse(tx, podY + 9 * scale, 18 * scale, 9 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glowing thruster pod housing + bright plasma core
+    ctx.globalAlpha = 0.98;
+    ctx.fillStyle = '#0B0F17';
+    ctx.beginPath();
+    ctx.ellipse(tx, podY, 10 * scale, 4.6 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = stripe;
+    ctx.beginPath();
+    ctx.ellipse(tx, podY + 0.5 * scale, 6.8 * scale * pulse, 3 * scale * pulse, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Helper to trace a sleek pointed-nose / rounded-tail surfboard-hoverboard silhouette
+  const traceBoard = (offsetY: number) => {
+    const halfL = len * 0.5;
+    const halfW = wid * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(halfL, offsetY); // Sleek pointed nose
+    ctx.bezierCurveTo(
+      halfL * 0.55,
+      offsetY - halfW * 1.05,
+      -halfL * 0.45,
+      offsetY - halfW * 0.95,
+      -halfL * 0.92,
+      offsetY - halfW * 0.45
+    );
+    ctx.quadraticCurveTo(-halfL * 1.04, offsetY, -halfL * 0.92, offsetY + halfW * 0.45);
+    ctx.bezierCurveTo(
+      -halfL * 0.45,
+      offsetY + halfW * 0.95,
+      halfL * 0.55,
+      offsetY + halfW * 1.05,
+      halfL,
+      offsetY
+    );
+    ctx.closePath();
+  };
+
+  // 2. 3D Extruded Bottom Rim / Thickness Bevel
+  ctx.fillStyle = side;
+  ctx.strokeStyle = '#070A10';
+  ctx.lineWidth = Math.max(1.8, 2.4 * scale);
+  traceBoard(thick);
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = accent;
-  ctx.beginPath();
-  ctx.roundRect(-bw * 0.34, -bh * 0.22, bw * 0.68, bh * 0.44, bh * 0.22);
+  // 3. Outer Colored Rail Body
+  ctx.fillStyle = rail;
+  traceBoard(0);
   ctx.fill();
+  ctx.stroke();
+
+  // 4. Inner Matte Grip-Tape Deck
+  ctx.save();
+  ctx.scale(0.84, 0.72);
+  ctx.fillStyle = deck;
+  traceBoard(0);
+  ctx.fill();
+  ctx.restore();
+
+  // 5. Center Racing Stripe & Nose Accent
+  ctx.fillStyle = stripe;
+  ctx.beginPath();
+  ctx.roundRect(-len * 0.28, -2.6 * scale, len * 0.56, 5.2 * scale, 2.6 * scale);
+  ctx.fill();
+
+  // Twin side chevrons on the nose
+  ctx.strokeStyle = stripe;
+  ctx.lineWidth = Math.max(1.4, 2 * scale);
+  ctx.beginPath();
+  ctx.moveTo(len * 0.22, -wid * 0.24);
+  ctx.lineTo(len * 0.34, 0);
+  ctx.lineTo(len * 0.22, wid * 0.24);
+  ctx.stroke();
+
+  // Subtle top specular highlight
+  ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+  ctx.lineWidth = Math.max(1, 1.4 * scale);
+  ctx.beginPath();
+  ctx.moveTo(-len * 0.35, -wid * 0.34);
+  ctx.quadraticCurveTo(len * 0.05, -wid * 0.44, len * 0.36, -wid * 0.14);
+  ctx.stroke();
+
   ctx.restore();
 }
 

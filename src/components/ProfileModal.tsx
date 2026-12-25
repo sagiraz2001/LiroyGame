@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { DeathHazardKind, PlayerProfile } from '../game/types';
+import { useModalMotionClass } from './AnimatedModal';
 import { ACHIEVEMENTS, getUnlockedProfileTitles } from '../services/achievementsService';
 import {
   cleanUsernameDisplay,
@@ -134,11 +135,12 @@ export function ProfileModal({
     });
   }
 
+  const motionClass = useModalMotionClass();
   const avatarSrc = profile.photoURL || equippedSkinDataUrl;
   const xpPct = Math.max(4, Math.min(100, Math.round(rank.progressRatio * 100)));
 
   return (
-    <div className="modal-backdrop" dir="rtl" role="dialog" aria-modal="true" aria-label="הפרופיל שלי" onClick={onClose}>
+    <div className={`modal-backdrop ${motionClass}`} dir="rtl" role="dialog" aria-modal="true" aria-label="הפרופיל שלי" onClick={onClose}>
       <div
         className="modal-card profile-modal arcade-modal"
         id="profile-modal"

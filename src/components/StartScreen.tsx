@@ -1,6 +1,7 @@
 import { FISH_MARKET_CONSUMABLES } from '../game/shopCatalog';
 import { ConsumableId, PlayerProfile } from '../game/types';
 import { getRankInfo } from '../services/rankService';
+import { useModalMotionClass } from './AnimatedModal';
 import {
   BagIcon,
   BoltIcon,
@@ -83,10 +84,11 @@ export function StartScreen({
   onToggleMusicMute,
   onToggleArmConsumable,
 }: StartScreenProps) {
+  const motionClass = useModalMotionClass();
   const hasRewardReady = pendingChests > 0 || canClaimDaily;
 
   return (
-    <section className="start-screen live-stage" aria-label="מסך פתיחה">
+    <section className={`start-screen live-stage ${motionClass === 'is-exiting' ? 'is-leaving' : ''}`} aria-label="מסך פתיחה">
       <div className="start-top-cluster">
         <div className="start-topbar">
           <div className="start-topbar-start">

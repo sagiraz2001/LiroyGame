@@ -191,7 +191,7 @@ export function HUD({
 
   return (
     <div
-      className={`hud-layer ${isLandscape ? 'hud-landscape' : ''}`}
+      className={`hud-layer hud-overlay is-entering ${isLandscape ? 'hud-landscape' : ''}`}
       role="region"
       aria-label="נתוני משחק"
     >

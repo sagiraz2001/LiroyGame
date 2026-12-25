@@ -5,6 +5,7 @@ import { COLLECTIBLE_META, COLLECTIBLE_ORDER, CollectibleKind, PlayerProfile, Ru
 import { getClosestMissionHint } from '../services/missionsService';
 import { buildDuelWhatsAppHref } from '../utils/duelLink';
 import { generateRecordCardPng, shareOrDownloadRecordCard } from '../utils/recordCard';
+import { AnimatedPresence, useModalMotionClass } from './AnimatedModal';
 import { ChartIcon, FishIcon, GoogleGIcon, WhatsAppIcon } from './Icons';
 
 interface GameOverModalProps {
@@ -84,8 +85,9 @@ export function GameOverModal({
 
   const shareText = `🏆 עשיתי ${stats.score.toLocaleString('he-IL')} נקודות (${stats.distance} מ׳) ב-"לירוי ראן: מרוץ החומוס והדגים"! חושבים שתצליחו לעבור אותי? בואו לרוץ:\nhttps://liroygame.razzsagi2001.workers.dev`;
 
+  const motionClass = useModalMotionClass();
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="סיום משחק">
+    <div className={`modal-backdrop ${motionClass}`} role="dialog" aria-modal="true" aria-label="סיום משחק">
       {stats.isNewHighScore && (
         <div className="confetti-layer" aria-hidden="true">
           {CONFETTI_PIECES.map((c) => (
@@ -103,7 +105,7 @@ export function GameOverModal({
         </div>
       )}
 
-      <div className="modal-card wide" id="gameover-modal">
+      <div className="modal-card wide gameover-stagger" id="gameover-modal">
         {stats.isNewHighScore && (
           <div className="new-record-badge" id="new-record-badge">
             <span>שיא חדש!</span>
@@ -305,43 +307,66 @@ export function GameOverModal({
         </div>
       </div>
 
-      {cardPreviewUrl && (
-        <div
-          className="modal-backdrop"
-          id="record-card-preview-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-label="כרטיס שיא לשיתוף"
-          onClick={() => setCardPreviewUrl(null)}
-          style={{ zIndex: 60 }}
-        >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 340, textAlign: 'center' }}>
-            <h3 className="modal-title" style={{ justifyContent: 'center', marginBottom: 8 }}>
-              כרטיס השיא שלך נשמר!
-            </h3>
-            <img
-              src={cardPreviewUrl}
-              alt="כרטיס שיא לירוי ראן"
-              id="record-card-preview-img"
-              style={{ width: '100%', borderRadius: 14, border: '1.5px solid #FFB800', marginBottom: 10 }}
-            />
-            <div className="modal-actions">
-              <a
-                className="btn-whatsapp"
-                href={buildDuelWhatsAppHref(profile.username, stats.score, stats.distance)}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <WhatsAppIcon />
-                <span>שלח אתגר בוואטסאפ</span>
-              </a>
-              <button type="button" className="btn-secondary" onClick={() => setCardPreviewUrl(null)}>
-                סגור
-              </button>
-            </div>
-          </div>
+      <AnimatedPresence isOpen={Boolean(cardPreviewUrl)}>
+        <RecordCardPreviewOverlay
+          cardPreviewUrl={cardPreviewUrl}
+          profile={profile}
+          stats={stats}
+          onClose={() => setCardPreviewUrl(null)}
+        />
+      </AnimatedPresence>
+    </div>
+  );
+}
+
+function RecordCardPreviewOverlay({
+  cardPreviewUrl,
+  profile,
+  stats,
+  onClose,
+}: {
+  cardPreviewUrl: string | null;
+  profile: PlayerProfile;
+  stats: RunStats;
+  onClose: () => void;
+}) {
+  const motionClass = useModalMotionClass();
+  if (!cardPreviewUrl) return null;
+  return (
+    <div
+      className={`modal-backdrop ${motionClass}`}
+      id="record-card-preview-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="כרטיס שיא לשיתוף"
+      onClick={onClose}
+      style={{ zIndex: 60 }}
+    >
+      <div className="modal-card is-open" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 340, textAlign: 'center' }}>
+        <h3 className="modal-title" style={{ justifyContent: 'center', marginBottom: 8 }}>
+          כרטיס השיא שלך נשמר!
+        </h3>
+        <img
+          src={cardPreviewUrl}
+          alt="כרטיס שיא לירוי ראן"
+          id="record-card-preview-img"
+          style={{ width: '100%', borderRadius: 14, border: '1.5px solid #FFB800', marginBottom: 10 }}
+        />
+        <div className="modal-actions">
+          <a
+            className="btn-whatsapp"
+            href={buildDuelWhatsAppHref(profile.username, stats.score, stats.distance)}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <WhatsAppIcon />
+            <span>שלח אתגר בוואטסאפ</span>
+          </a>
+          <button type="button" className="btn-secondary" onClick={onClose}>
+            סגור
+          </button>
         </div>
-      )}
+      </div>
     </div>
   );
 }

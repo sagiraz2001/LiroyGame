@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { DuelTarget, FriendLeaderboardEntry, PlayerProfile } from '../game/types';
+import { useModalMotionClass } from './AnimatedModal';
 import {
   addFriendByQuery,
   fetchLeaderboard,
@@ -190,8 +191,9 @@ export function FriendsModal({
     );
   };
 
+  const motionClass = useModalMotionClass();
   return (
-    <div className="modal-backdrop" dir="rtl" onClick={onClose}>
+    <div className={`modal-backdrop ${motionClass}`} dir="rtl" onClick={onClose}>
       <div
         className="modal-card friends-modal arcade-modal"
         onClick={(e) => e.stopPropagation()}

@@ -84,6 +84,7 @@ import {
   toggleShuffleLoadout,
   useReviveToken,
 } from './services/profileService';
+import { AnimatedPresence, useModalMotionClass } from './components/AnimatedModal';
 import { DailyChallengeModal } from './components/DailyChallengeModal';
 import { DailyRewardModal } from './components/DailyRewardModal';
 import { FriendsModal } from './components/FriendsModal';
@@ -1180,7 +1181,7 @@ export function App() {
         </div>
       )}
 
-      {hud.phase === 'start' && activeModal === 'none' && (
+      <AnimatedPresence isOpen={hud.phase === 'start' && activeModal === 'none'} exitMs={240}>
         <StartScreen
           coinDataUrl={assets.coinDataUrl}
           profile={profile}
@@ -1214,7 +1215,7 @@ export function App() {
           onToggleMusicMute={handleToggleMusicMute}
           onToggleArmConsumable={handleToggleArmConsumable}
         />
-      )}
+      </AnimatedPresence>
 
       {(hud.phase === 'playing' || hud.phase === 'paused') && (
         <HUD
@@ -1227,7 +1228,7 @@ export function App() {
         />
       )}
 
-      {hud.phase === 'paused' && resumeCountdown === null && activeModal === 'none' && (
+      <AnimatedPresence isOpen={hud.phase === 'paused' && resumeCountdown === null && activeModal === 'none'}>
         <PauseOverlay
           muted={hud.muted}
           musicMuted={hud.musicMuted}
@@ -1249,9 +1250,9 @@ export function App() {
           onToggleMusicMute={handleToggleMusicMute}
           onHome={handleHome}
         />
-      )}
+      </AnimatedPresence>
 
-      {hud.phase === 'revive' && activeModal === 'none' && (
+      <AnimatedPresence isOpen={hud.phase === 'revive' && activeModal === 'none'}>
         <ReviveModal
           timeLeft={hud.reviveTimeLeft}
           totalCoins={hud.totalCoins}
@@ -1265,7 +1266,7 @@ export function App() {
           onReviveWithCoins={handleReviveWithCoins}
           onDecline={handleReviveDecline}
         />
-      )}
+      </AnimatedPresence>
 
       {resumeCountdown !== null && (
         <div className="countdown-overlay" id="resume-countdown" role="status" aria-live="assertive">
@@ -1276,7 +1277,7 @@ export function App() {
         </div>
       )}
 
-      {hud.phase === 'gameover' && activeModal === 'none' && (
+      <AnimatedPresence isOpen={hud.phase === 'gameover' && activeModal === 'none'}>
         <GameOverModal
           stats={hud.stats}
           profile={profile}
@@ -1289,9 +1290,9 @@ export function App() {
           onGoogleSignIn={handleGoogleSignIn}
           onHome={handleHome}
         />
-      )}
+      </AnimatedPresence>
 
-      {activeModal === 'shop' && (
+      <AnimatedPresence isOpen={activeModal === 'shop'}>
         <ShopModal
           assets={assets}
           profile={profile}
@@ -1323,36 +1324,36 @@ export function App() {
             setActiveModal('none');
           }}
         />
-      )}
+      </AnimatedPresence>
 
-      {activeModal === 'daily' && (
+      <AnimatedPresence isOpen={activeModal === 'daily'}>
         <DailyRewardModal
           profile={profile}
           coinDataUrl={assets.coinDataUrl}
           onClaim={handleClaimDailyReward}
           onClose={() => setActiveModal('none')}
         />
-      )}
+      </AnimatedPresence>
 
-      {activeModal === 'daily_challenge' && (
+      <AnimatedPresence isOpen={activeModal === 'daily_challenge'}>
         <DailyChallengeModal
           profile={profile}
           coinDataUrl={assets.coinDataUrl}
           onStartRun={handleStartDailyChallenge}
           onClose={() => setActiveModal('none')}
         />
-      )}
+      </AnimatedPresence>
 
-      {activeModal === 'chest' && (
+      <AnimatedPresence isOpen={activeModal === 'chest'}>
         <MysteryChestModal
           pendingChests={profile.pendingChests ?? 0}
           coinDataUrl={assets.coinDataUrl}
           onOpenChest={handleOpenChest}
           onClose={() => setActiveModal('none')}
         />
-      )}
+      </AnimatedPresence>
 
-      {activeModal === 'missions' && (
+      <AnimatedPresence isOpen={activeModal === 'missions'}>
         <MissionsModal
           profile={profile}
           onClaimMission={handleClaimMission}
@@ -1360,9 +1361,9 @@ export function App() {
           onClaimAchievement={handleClaimAchievement}
           onClose={() => setActiveModal('none')}
         />
-      )}
+      </AnimatedPresence>
 
-      {activeModal === 'friends' && (
+      <AnimatedPresence isOpen={activeModal === 'friends'}>
         <FriendsModal
           profile={profile}
           onProfileUpdated={setProfile}
@@ -1370,9 +1371,9 @@ export function App() {
           onStartDailyChallenge={handleStartDailyChallenge}
           onClose={() => setActiveModal('none')}
         />
-      )}
+      </AnimatedPresence>
 
-      {activeModal === 'profile' && (
+      <AnimatedPresence isOpen={activeModal === 'profile'}>
         <ProfileModal
           profile={profile}
           equippedSkinDataUrl={equippedSkinDataUrl}
@@ -1382,76 +1383,24 @@ export function App() {
           onSignOut={handleSignOut}
           onClose={() => setActiveModal('none')}
         />
-      )}
+      </AnimatedPresence>
 
-      {incomingDuel && activeModal === 'none' && hud.phase === 'start' && (
-        <div
-          className="modal-backdrop"
-          id="incoming-duel-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-label="אתגר חדש"
-        >
-          <div className="modal-card modal-card-compact" dir="rtl">
-            <div className="modal-header">
-              <div className="modal-title-wrap">
-                <h2 className="modal-title">אתגר ישיר מחבר</h2>
-                <p className="modal-subtitle">
-                  <span dir="ltr">@{incomingDuel.username}</span> מאתגר אותך! 🎯
-                </p>
-              </div>
-              <button
-                type="button"
-                className="close-btn"
-                aria-label="סגור"
-                onClick={() => {
-                  clearDuelQueryFromUrl();
-                  setIncomingDuel(null);
-                }}
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="modal-body" style={{ display: 'grid', gap: 12 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '10px 12px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                  <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.68)' }}>ניקוד יעד</span>
-                  <strong className="num tabular-nums" style={{ fontSize: '1.08rem', color: '#FFB800' }}>{incomingDuel.targetScore.toLocaleString('he-IL')}</strong>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '10px 12px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                  <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.68)' }}>מרחק יעד</span>
-                  <strong className="num tabular-nums" style={{ fontSize: '1.08rem', color: '#00D4FF' }}>{incomingDuel.targetDistance.toLocaleString('he-IL')} מ׳</strong>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn-primary btn-gold"
-                id="accept-duel-btn"
-                onClick={() => {
-                  const target = incomingDuel;
-                  clearDuelQueryFromUrl();
-                  setIncomingDuel(null);
-                  handleStartDuel(target);
-                }}
-              >
-                קבל אתגר וצא לרוץ!
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                id="dismiss-duel-btn"
-                onClick={() => {
-                  clearDuelQueryFromUrl();
-                  setIncomingDuel(null);
-                }}
-              >
-                אולי אחר כך
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AnimatedPresence isOpen={Boolean(incomingDuel && activeModal === 'none' && hud.phase === 'start')}>
+        <IncomingDuelOverlay
+          incomingDuel={incomingDuel}
+          onDismiss={() => {
+            clearDuelQueryFromUrl();
+            setIncomingDuel(null);
+          }}
+          onAccept={() => {
+            if (!incomingDuel) return;
+            const target = incomingDuel;
+            clearDuelQueryFromUrl();
+            setIncomingDuel(null);
+            handleStartDuel(target);
+          }}
+        />
+      </AnimatedPresence>
 
       {isQaAudioEnabled && qaAudioDiag && (
         <div
@@ -1495,3 +1444,75 @@ export function App() {
 }
 
 export default App;
+
+function IncomingDuelOverlay({
+  incomingDuel,
+  onDismiss,
+  onAccept,
+}: {
+  incomingDuel: DuelTarget | null;
+  onDismiss: () => void;
+  onAccept: () => void;
+}) {
+  const motionClass = useModalMotionClass();
+  if (!incomingDuel) return null;
+  return (
+    <div
+      className={`modal-backdrop ${motionClass}`}
+      id="incoming-duel-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="אתגר חדש"
+      onClick={onDismiss}
+    >
+      <div className="modal-card modal-card-compact" dir="rtl" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <div className="modal-title-wrap">
+            <h2 className="modal-title">אתגר ישיר מחבר</h2>
+            <p className="modal-subtitle">
+              <span dir="ltr">@{incomingDuel.username}</span> מאתגר אותך! 🎯
+            </p>
+          </div>
+          <button
+            type="button"
+            className="close-btn"
+            aria-label="סגור"
+            onClick={onDismiss}
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="modal-body" style={{ display: 'grid', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '10px 12px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+              <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.68)' }}>ניקוד יעד</span>
+              <strong className="num tabular-nums" style={{ fontSize: '1.08rem', color: '#FFB800' }}>{incomingDuel.targetScore.toLocaleString('he-IL')}</strong>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '10px 12px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+              <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.68)' }}>מרחק יעד</span>
+              <strong className="num tabular-nums" style={{ fontSize: '1.08rem', color: '#00D4FF' }}>{incomingDuel.targetDistance.toLocaleString('he-IL')} מ׳</strong>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn-primary btn-gold"
+            id="accept-duel-btn"
+            onClick={onAccept}
+          >
+            קבל אתגר וצא לרוץ!
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            id="dismiss-duel-btn"
+            onClick={onDismiss}
+          >
+            אולי אחר כך
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+

@@ -4,6 +4,7 @@ import {
   DAILY_REWARD_TIERS,
   getNextStreakDay,
 } from '../services/dailyRewardService';
+import { useModalMotionClass } from './AnimatedModal';
 
 interface DailyRewardModalProps {
   profile: PlayerProfile;
@@ -18,11 +19,12 @@ export function DailyRewardModal({
   onClaim,
   onClose,
 }: DailyRewardModalProps) {
+  const motionClass = useModalMotionClass();
   const claimable = canClaimDailyReward(profile);
   const activeDay = getNextStreakDay(profile);
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="בונוס התחברות יומי">
+    <div className={`modal-backdrop ${motionClass}`} role="dialog" aria-modal="true" aria-label="בונוס התחברות יומי">
       <div className="modal-card wide" id="daily-reward-modal">
         <div className="modal-header-row">
           <h2 className="modal-title">🎁 בונוס יומי</h2>

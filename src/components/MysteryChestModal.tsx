@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useModalMotionClass } from './AnimatedModal';
 
 export interface ChestReward {
   kind: 'coins' | 'revive_token' | 'free_shield';
@@ -21,6 +22,7 @@ export function MysteryChestModal({
   onOpenChest,
   onClose,
 }: MysteryChestModalProps) {
+  const motionClass = useModalMotionClass();
   const [cracking, setCracking] = useState(false);
   const [reward, setReward] = useState<ChestReward | null>(null);
 
@@ -37,7 +39,7 @@ export function MysteryChestModal({
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="קופסת החומוס">
+    <div className={`modal-backdrop ${motionClass}`} role="dialog" aria-modal="true" aria-label="קופסת החומוס">
       <div className="modal-card" id="mystery-chest-modal">
         <div className="modal-header-row">
           <h2 className="modal-title">🎁 קופסת החומוס</h2>

@@ -1,5 +1,6 @@
 import { MUSIC_TRACK_ITEMS, MusicTrackId } from '../game/shopCatalog';
 import { CameraZoomMode } from '../game/types';
+import { useModalMotionClass } from './AnimatedModal';
 import {
   GhostIcon,
   MusicOffIcon,
@@ -56,12 +57,13 @@ export function PauseOverlay({
   onToggleMusicMute,
   onHome,
 }: PauseOverlayProps) {
+  const motionClass = useModalMotionClass();
   const availableTracks = MUSIC_TRACK_ITEMS.filter(
     (item) => Boolean(item.isDefaultFree) || ownedTracks.includes(item.id as MusicTrackId)
   );
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="המשחק מושהה">
+    <div className={`modal-backdrop ${motionClass}`} role="dialog" aria-modal="true" aria-label="המשחק מושהה">
       <div className="modal-card wide" id="pause-modal">
         <div className="modal-header-row">
           <div>

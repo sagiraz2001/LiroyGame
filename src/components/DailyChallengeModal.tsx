@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { FriendLeaderboardEntry, PlayerProfile } from '../game/types';
 import { fetchLeaderboard, getTodayDateKey } from '../services/profileService';
 import { CalendarIcon, CheckIcon, CrownIcon, FlameIcon, PlayIcon, TrophyIcon } from './Icons';
+import { useModalMotionClass } from './AnimatedModal';
 
 interface DailyChallengeModalProps {
   profile: PlayerProfile;
@@ -73,11 +74,12 @@ export function DailyChallengeModal({
     ((profile.dailyChallengeScore ?? 0) > 0 || (profile.dailyChallengeDistance ?? 0) > 0);
   const myTodayScore = playedToday ? profile.dailyChallengeScore ?? 0 : 0;
   const myTodayDist = playedToday ? profile.dailyChallengeDistance ?? 0 : 0;
+  const motionClass = useModalMotionClass();
   const rewardClaimedToday = profile.dailyChallengeRewardDate === todayKey;
 
   return (
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop ${motionClass}`}
       dir="rtl"
       role="dialog"
       aria-modal="true"
