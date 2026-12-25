@@ -1,24 +1,36 @@
+import { FishIcon, ShieldIcon } from './Icons';
+
 interface ReviveModalProps {
   timeLeft: number;
   totalCoins: number;
+  fishBalance: number;
   reviveTokens: number;
-  cost: number;
+  coinCost: number;
+  fishCost: number;
   coinDataUrl: string;
-  onRevive: () => void;
+  onReviveWithToken: () => void;
+  onReviveWithFish: () => void;
+  onReviveWithCoins: () => void;
   onDecline: () => void;
 }
 
 export function ReviveModal({
   timeLeft,
   totalCoins,
+  fishBalance,
   reviveTokens,
-  cost,
+  coinCost,
+  fishCost,
   coinDataUrl,
-  onRevive,
+  onReviveWithToken,
+  onReviveWithFish,
+  onReviveWithCoins,
   onDecline,
 }: ReviveModalProps) {
   const hasToken = reviveTokens > 0;
-  const canAfford = hasToken || totalCoins >= cost;
+  const canFish = fishBalance >= fishCost;
+  const canCoins = totalCoins >= coinCost;
+  const canAny = hasToken || canFish || canCoins;
   const pct = Math.max(0, Math.min(100, (timeLeft / 4) * 100));
 
   return (
@@ -29,7 +41,7 @@ export function ReviveModal({
           רוצה להמשיך את הריצה?
         </h2>
         <p className="modal-subtitle" style={{ textAlign: 'center' }}>
-          ננקה את המכשולים קדימה וניתן לך 3 שניות חסינות!
+          ננקה את המכשולים קדימה וניתן לך 1.8 שניות התאוששות (מקסימום 1 בריצה).
         </p>
 
         <div className="revive-timer-track" aria-hidden="true">
@@ -38,27 +50,50 @@ export function ReviveModal({
         <div className="revive-timer-text">{Math.ceil(timeLeft)} שניות</div>
 
         <div className="modal-actions">
+          {hasToken && (
+            <button
+              type="button"
+              id="revive-token-btn"
+              className="btn-primary"
+              onClick={onReviveWithToken}
+            >
+              <ShieldIcon size={17} />
+              <span>השתמש בטוקן הצלה (חינם · {reviveTokens} במלאי)</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            id="revive-fish-btn"
+            className="btn-primary btn-fish-revive"
+            disabled={!canFish}
+            onClick={onReviveWithFish}
+            style={{
+              opacity: canFish ? 1 : 0.48,
+              background: 'linear-gradient(180deg, #00D4FF 0%, #0284C7 100%)',
+              color: '#0B0F17',
+              boxShadow: '0 4px 0 #0369A1',
+            }}
+          >
+            <FishIcon size={17} color="#0B0F17" />
+            <span>המשך • {fishCost} דגים</span>
+          </button>
+
           <button
             type="button"
             id="revive-accept-btn"
             className="btn-primary"
-            disabled={!canAfford}
-            onClick={onRevive}
-            style={{ opacity: canAfford ? 1 : 0.48 }}
+            disabled={!canCoins}
+            onClick={onReviveWithCoins}
+            style={{ opacity: canCoins ? 1 : 0.48 }}
           >
-            {hasToken ? (
-              <span>המשך עם טוקן חינם 🎟️</span>
-            ) : (
-              <>
-                <span>המשך תמורת {cost}</span>
-                <img src={coinDataUrl} alt="" style={{ width: 20, height: 20 }} />
-              </>
-            )}
+            <span>המשך • {coinCost} מטבעות</span>
+            <img src={coinDataUrl} alt="" style={{ width: 19, height: 19 }} />
           </button>
 
-          {!canAfford && (
+          {!canAny && (
             <div className="status-banner error" style={{ textAlign: 'center', margin: 0 }}>
-              צריך {cost} מטבעות (יש לך {totalCoins})
+              צריך {fishCost} דגים (יש {fishBalance}) או {coinCost} מטבעות (יש {totalCoins})
             </div>
           )}
 
@@ -75,3 +110,4 @@ export function ReviveModal({
     </div>
   );
 }
+

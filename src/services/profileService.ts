@@ -20,11 +20,17 @@ import {
 import {
   DEFAULT_SKIN_ID,
   DEFAULT_TRACK_ID,
+  FISH_EXCLUSIVES,
+  FISH_MARKET_CONSUMABLES,
+  FISH_REVIVE_TOKEN_PRICE,
+  FISH_TITLE_LEGEND_LABEL,
   getShopItem,
   getUpgradeDef,
   getUpgradeNextPrice,
+  MAX_CONSUMABLE_QTY,
   migrateOutfitToSkin,
   migrateTrackId,
+  PIER_CHEST_FISH_COST,
   type CosmeticSlot,
   type EquippedGear,
   type MusicTrackId,
@@ -32,8 +38,12 @@ import {
   type UpgradeLevels,
 } from '../game/shopCatalog';
 import {
+  type ArmedConsumables,
   type CareerStats,
+  type ConsumableId,
+  type ConsumableInventory,
   type DeathHazardKind,
+  type FishExclusiveId,
   type FriendLeaderboardEntry,
   type PlayerProfile,
   type RunStats,
@@ -350,6 +360,10 @@ export function createGuestProfile(): PlayerProfile {
     highScore: readLegacyHighScore(),
     bestDistance: 0,
     coinsBalance: 0,
+    fishBalance: 0,
+    consumables: { boost_start_shield: 0, boost_x2_start: 0, boost_headstart_250: 0 },
+    armedConsumables: { boost_start_shield: false, boost_x2_start: false, boost_headstart_250: false },
+    ownedFishExclusives: [],
     xp: 0,
     ownedItems: [DEFAULT_TRACK_ID, DEFAULT_SKIN_ID],
     equipped: { skin: DEFAULT_SKIN_ID, music: DEFAULT_TRACK_ID },
@@ -371,6 +385,39 @@ export function createGuestProfile(): PlayerProfile {
     friends: [],
     lastUpdated: Date.now(),
   };
+}
+
+function sanitizeConsumables(raw: unknown): ConsumableInventory {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const clampQty = (v: unknown) =>
+    Math.min(MAX_CONSUMABLE_QTY, Math.max(0, Math.floor(Number(v) || 0)));
+  return {
+    boost_start_shield: clampQty(obj.boost_start_shield),
+    boost_x2_start: clampQty(obj.boost_x2_start),
+    boost_headstart_250: clampQty(obj.boost_headstart_250),
+  };
+}
+
+function sanitizeArmedConsumables(raw: unknown, invRaw?: unknown): ArmedConsumables {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const inv = sanitizeConsumables(invRaw);
+  return {
+    boost_start_shield: Boolean(obj.boost_start_shield) && inv.boost_start_shield > 0,
+    boost_x2_start: Boolean(obj.boost_x2_start) && inv.boost_x2_start > 0,
+    boost_headstart_250: Boolean(obj.boost_headstart_250) && inv.boost_headstart_250 > 0,
+  };
+}
+
+function sanitizeFishExclusives(raw: unknown): FishExclusiveId[] {
+  if (!Array.isArray(raw)) return [];
+  const valid = new Set<FishExclusiveId>([
+    'title_fishing_legend',
+    'fx_golden_fish_shower',
+    'trail_golden_fish_bubbles',
+  ]);
+  return Array.from(
+    new Set(raw.filter((x): x is FishExclusiveId => typeof x === 'string' && valid.has(x as FishExclusiveId)))
+  );
 }
 
 function sanitizeOwnedWorlds(raw: unknown): WorldId[] {
@@ -534,6 +581,13 @@ export function loadLocalProfile(): PlayerProfile {
       pendingChests: Math.max(0, Number(parsed.pendingChests) || 0),
       runsCompleted: Math.max(0, Number(parsed.runsCompleted) || 0),
       reviveTokens: Math.max(0, Number(parsed.reviveTokens) || 0),
+      fishBalance:
+        typeof parsed.fishBalance === 'number' && Number.isFinite(parsed.fishBalance)
+          ? Math.max(0, Math.floor(parsed.fishBalance))
+          : Math.max(0, sanitizeCareerStats(parsed.stats).totalFish || Number(parsed.totalFish) || 0),
+      consumables: sanitizeConsumables(parsed.consumables),
+      armedConsumables: sanitizeArmedConsumables(parsed.armedConsumables, parsed.consumables),
+      ownedFishExclusives: sanitizeFishExclusives(parsed.ownedFishExclusives),
       totalHummus: Math.max(0, Number(parsed.totalHummus) || 0),
       totalFish: Math.max(0, Number(parsed.totalFish) || 0),
       unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
@@ -638,6 +692,10 @@ export async function syncProfileToFirestore(profile: PlayerProfile): Promise<vo
         pendingChests: profile.pendingChests ?? 0,
         runsCompleted: profile.runsCompleted ?? 0,
         reviveTokens: profile.reviveTokens ?? 0,
+        fishBalance: Math.max(0, profile.fishBalance ?? 0),
+        consumables: sanitizeConsumables(profile.consumables),
+        armedConsumables: sanitizeArmedConsumables(profile.armedConsumables, profile.consumables),
+        ownedFishExclusives: sanitizeFishExclusives(profile.ownedFishExclusives),
         totalHummus: profile.totalHummus ?? 0,
         totalFish: profile.totalFish ?? 0,
         unlockedAchievements: profile.unlockedAchievements ?? [],
@@ -892,6 +950,47 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
         pendingChests: Math.max(Number(remote.pendingChests || 0), local.pendingChests ?? 0),
         runsCompleted: Math.max(Number(remote.runsCompleted || 0), local.runsCompleted ?? 0),
         reviveTokens: Math.max(Number(remote.reviveTokens || 0), local.reviveTokens ?? 0),
+        fishBalance: (() => {
+          const rFish = remote.fishBalance;
+          const lFish = local.fishBalance;
+          const mergedStats = mergeCareerStats(local.stats, remote.stats);
+          const fallback = mergedStats.totalFish ?? 0;
+          const remoteVal = typeof rFish === 'number' && Number.isFinite(rFish) ? Math.max(0, rFish) : fallback;
+          const localVal = typeof lFish === 'number' && Number.isFinite(lFish) ? Math.max(0, lFish) : fallback;
+          return Math.max(remoteVal, localVal);
+        })(),
+        consumables: (() => {
+          const rC = sanitizeConsumables(remote.consumables);
+          const lC = sanitizeConsumables(local.consumables);
+          return {
+            boost_start_shield: Math.max(rC.boost_start_shield, lC.boost_start_shield),
+            boost_x2_start: Math.max(rC.boost_x2_start, lC.boost_x2_start),
+            boost_headstart_250: Math.max(rC.boost_headstart_250, lC.boost_headstart_250),
+          };
+        })(),
+        armedConsumables: sanitizeArmedConsumables(
+          remote.armedConsumables ?? local.armedConsumables,
+          {
+            boost_start_shield: Math.max(
+              sanitizeConsumables(remote.consumables).boost_start_shield,
+              sanitizeConsumables(local.consumables).boost_start_shield
+            ),
+            boost_x2_start: Math.max(
+              sanitizeConsumables(remote.consumables).boost_x2_start,
+              sanitizeConsumables(local.consumables).boost_x2_start
+            ),
+            boost_headstart_250: Math.max(
+              sanitizeConsumables(remote.consumables).boost_headstart_250,
+              sanitizeConsumables(local.consumables).boost_headstart_250
+            ),
+          }
+        ),
+        ownedFishExclusives: Array.from(
+          new Set<FishExclusiveId>([
+            ...sanitizeFishExclusives(remote.ownedFishExclusives),
+            ...sanitizeFishExclusives(local.ownedFishExclusives),
+          ])
+        ),
         totalHummus: Math.max(Number(remote.totalHummus || 0), local.totalHummus ?? 0),
         totalFish: Math.max(Number(remote.totalFish || 0), local.totalFish ?? 0),
         unlockedAchievements: Array.from(
@@ -939,6 +1038,10 @@ function buildGuestFromCurrent(current: PlayerProfile): PlayerProfile {
   guest.highScore = current.highScore;
   guest.bestDistance = current.bestDistance;
   guest.coinsBalance = current.coinsBalance;
+  guest.fishBalance = current.fishBalance ?? 0;
+  guest.consumables = sanitizeConsumables(current.consumables);
+  guest.armedConsumables = sanitizeArmedConsumables(current.armedConsumables, current.consumables);
+  guest.ownedFishExclusives = sanitizeFishExclusives(current.ownedFishExclusives);
   guest.ownedItems = musicState.ownedItems;
   guest.equipped = musicState.equipped;
   guest.upgrades = { ...current.upgrades };
@@ -1276,6 +1379,10 @@ export function recordRunToProfile(profile: PlayerProfile, stats: RunStats): Pla
       0,
       profile.coinsBalance + Math.max(0, stats.coinsEarned) + rankUpBonusCoins + dailyBonusCoins
     ),
+    fishBalance: Math.max(
+      0,
+      (profile.fishBalance ?? 0) + Math.max(0, stats.fishEarned ?? stats.counts.fish)
+    ),
     xp: nextXp + dailyBonusXp,
     dailyMissions: applyRunToMissions(profile.dailyMissions, stats),
     weeklyMissions: applyRunToWeeklyMissions(profile.weeklyMissions, stats),
@@ -1326,6 +1433,9 @@ export function purchaseShopItem(
     saveLocalProfile(updated);
     void syncProfileToFirestore(updated);
     return { ok: true, profile: updated };
+  }
+  if (item.isFishExclusive) {
+    return { ok: false, error: 'פריט זה בלעדי לשוק הדגים וניתן לרכישה בדגים בלבד' };
   }
   if (profile.coinsBalance < item.price) {
     return { ok: false, error: 'אין מספיק מטבעות — רוצו לאסוף עוד!' };
@@ -1595,6 +1705,270 @@ export function useReviveToken(profile: PlayerProfile): PlayerProfile {
   saveLocalProfile(updated);
   void syncProfileToFirestore(updated);
   return updated;
+}
+
+export function spendReviveFish(
+  profile: PlayerProfile,
+  cost = 5
+): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+  const current = Math.max(0, profile.fishBalance ?? 0);
+  if (current < cost) {
+    return { ok: false, error: `אין מספיק דגים (נדרשים ${cost} דגים)` };
+  }
+  const updated: PlayerProfile = {
+    ...profile,
+    fishBalance: current - cost,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { ok: true, profile: updated };
+}
+
+export function buyConsumableWithFish(
+  profile: PlayerProfile,
+  id: ConsumableId
+): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+  const def = FISH_MARKET_CONSUMABLES.find((c) => c.id === id);
+  if (!def) return { ok: false, error: 'בוסט לא נמצא' };
+  const fish = Math.max(0, profile.fishBalance ?? 0);
+  const currentQty = Math.max(0, profile.consumables?.[id] ?? 0);
+  if (currentQty >= MAX_CONSUMABLE_QTY) {
+    return { ok: false, error: `הגעת למקסימום במלאי (${MAX_CONSUMABLE_QTY})` };
+  }
+  if (fish < def.priceFish) {
+    return { ok: false, error: `חסרים דגים! נדרשים ${def.priceFish} דגים` };
+  }
+  const nextConsumables: ConsumableInventory = {
+    ...sanitizeConsumables(profile.consumables),
+    [id]: Math.min(MAX_CONSUMABLE_QTY, currentQty + 1),
+  };
+  const updated: PlayerProfile = {
+    ...profile,
+    fishBalance: fish - def.priceFish,
+    consumables: nextConsumables,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { ok: true, profile: updated };
+}
+
+export function buyReviveTokenWithFish(
+  profile: PlayerProfile
+): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+  const fish = Math.max(0, profile.fishBalance ?? 0);
+  const currentTokens = Math.max(0, profile.reviveTokens ?? 0);
+  if (currentTokens >= MAX_CONSUMABLE_QTY) {
+    return { ok: false, error: `הגעת למקסימום טוקנים במלאי (${MAX_CONSUMABLE_QTY})` };
+  }
+  if (fish < FISH_REVIVE_TOKEN_PRICE) {
+    return { ok: false, error: `חסרים דגים! נדרשים ${FISH_REVIVE_TOKEN_PRICE} דגים` };
+  }
+  const updated: PlayerProfile = {
+    ...profile,
+    fishBalance: fish - FISH_REVIVE_TOKEN_PRICE,
+    reviveTokens: Math.min(MAX_CONSUMABLE_QTY, currentTokens + 1),
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { ok: true, profile: updated };
+}
+
+export function toggleArmedConsumable(profile: PlayerProfile, id: ConsumableId): PlayerProfile {
+  const ownedQty = Math.max(0, profile.consumables?.[id] ?? 0);
+  const prevArmed = sanitizeArmedConsumables(profile.armedConsumables, profile.consumables);
+  const nextArmed: ArmedConsumables = {
+    ...prevArmed,
+    [id]: ownedQty > 0 ? !prevArmed[id] : false,
+  };
+  const updated: PlayerProfile = {
+    ...profile,
+    armedConsumables: nextArmed,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export function consumeArmedConsumablesForRun(
+  profile: PlayerProfile,
+  mode: 'normal' | 'daily_challenge' | 'duel'
+): { profile: PlayerProfile; active: ArmedConsumables } {
+  if (mode === 'daily_challenge') {
+    return {
+      profile,
+      active: {
+        boost_start_shield: false,
+        boost_x2_start: false,
+        boost_headstart_250: false,
+      },
+    };
+  }
+  const inv = sanitizeConsumables(profile.consumables);
+  const armed = sanitizeArmedConsumables(profile.armedConsumables, inv);
+  const active: ArmedConsumables = {
+    boost_start_shield: armed.boost_start_shield && inv.boost_start_shield > 0,
+    boost_x2_start: armed.boost_x2_start && inv.boost_x2_start > 0,
+    boost_headstart_250: armed.boost_headstart_250 && inv.boost_headstart_250 > 0,
+  };
+  if (!active.boost_start_shield && !active.boost_x2_start && !active.boost_headstart_250) {
+    return { profile, active };
+  }
+  const nextInv: ConsumableInventory = {
+    boost_start_shield: active.boost_start_shield ? Math.max(0, inv.boost_start_shield - 1) : inv.boost_start_shield,
+    boost_x2_start: active.boost_x2_start ? Math.max(0, inv.boost_x2_start - 1) : inv.boost_x2_start,
+    boost_headstart_250: active.boost_headstart_250 ? Math.max(0, inv.boost_headstart_250 - 1) : inv.boost_headstart_250,
+  };
+  const nextArmed: ArmedConsumables = {
+    boost_start_shield: nextInv.boost_start_shield > 0 ? armed.boost_start_shield : false,
+    boost_x2_start: nextInv.boost_x2_start > 0 ? armed.boost_x2_start : false,
+    boost_headstart_250: nextInv.boost_headstart_250 > 0 ? armed.boost_headstart_250 : false,
+  };
+  const updated: PlayerProfile = {
+    ...profile,
+    consumables: nextInv,
+    armedConsumables: nextArmed,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { profile: updated, active };
+}
+
+export function buyFishExclusive(
+  profile: PlayerProfile,
+  id: FishExclusiveId
+): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+  const def = FISH_EXCLUSIVES.find((e) => e.id === id);
+  if (!def) return { ok: false, error: 'פריט בלעדי לא נמצא' };
+  const ownedExclusives = new Set<FishExclusiveId>(sanitizeFishExclusives(profile.ownedFishExclusives));
+  if (ownedExclusives.has(id)) {
+    return { ok: false, error: 'כבר בבעלותך!' };
+  }
+  const fish = Math.max(0, profile.fishBalance ?? 0);
+  if (fish < def.priceFish) {
+    return { ok: false, error: `חסרים דגים! נדרשים ${def.priceFish} דגים` };
+  }
+  ownedExclusives.add(id);
+
+  let nextOwnedItems = [...profile.ownedItems];
+  let nextEquipped = { ...profile.equipped };
+  let nextEquippedTitle = profile.equippedTitle;
+
+  if (id === 'title_fishing_legend') {
+    nextEquippedTitle = FISH_TITLE_LEGEND_LABEL;
+  } else if (id === 'fx_golden_fish_shower') {
+    if (!nextOwnedItems.includes('fx_golden_fish_shower')) nextOwnedItems.push('fx_golden_fish_shower');
+    nextEquipped = { ...nextEquipped, effect: 'fx_golden_fish_shower' };
+  } else if (id === 'trail_golden_fish_bubbles') {
+    if (!nextOwnedItems.includes('trail_golden_fish_bubbles')) nextOwnedItems.push('trail_golden_fish_bubbles');
+    nextEquipped = { ...nextEquipped, trail: 'trail_golden_fish_bubbles' };
+  }
+
+  const updated: PlayerProfile = {
+    ...profile,
+    fishBalance: fish - def.priceFish,
+    ownedFishExclusives: Array.from(ownedExclusives),
+    ownedItems: nextOwnedItems,
+    equipped: nextEquipped,
+    equippedTitle: nextEquippedTitle,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { ok: true, profile: updated };
+}
+
+export interface PierLootChestReward {
+  kind: 'coins' | 'xp' | 'consumables' | 'jackpot';
+  coins?: number;
+  xp?: number;
+  rankUpLabel?: string;
+  consumables?: ConsumableId[];
+  reviveTokens?: number;
+  title: string;
+  subtitle: string;
+}
+
+export function openPierLootChest(
+  profile: PlayerProfile
+): { ok: true; profile: PlayerProfile; reward: PierLootChestReward } | { ok: false; error: string } {
+  const fish = Math.max(0, profile.fishBalance ?? 0);
+  if (fish < PIER_CHEST_FISH_COST) {
+    return { ok: false, error: `חסרים דגים! נדרשים ${PIER_CHEST_FISH_COST} דגים` };
+  }
+  const roll = Math.random();
+  let nextCoins = profile.coinsBalance;
+  let nextXp = profile.xp ?? 0;
+  const prevRank = getRankInfo(nextXp);
+  const nextConsumables = sanitizeConsumables(profile.consumables);
+  let nextTokens = Math.max(0, profile.reviveTokens ?? 0);
+  let reward: PierLootChestReward;
+
+  if (roll < 0.35) {
+    const coins = 140 + Math.floor(Math.random() * 121); // 140..260
+    nextCoins += coins;
+    reward = {
+      kind: 'coins',
+      coins,
+      title: `שק מטבעות מהמזח! +${coins}`,
+      subtitle: `${coins} מטבעות נוספו לארנק שלך`,
+    };
+  } else if (roll < 0.60) {
+    const xp = 180 + Math.floor(Math.random() * 141); // 180..320
+    nextXp += xp;
+    const nextRank = getRankInfo(nextXp);
+    const rankUpLabel = nextRank.tier > prevRank.tier ? `דרגה ${nextRank.tier} · ${nextRank.title}` : undefined;
+    reward = {
+      kind: 'xp',
+      xp,
+      rankUpLabel,
+      title: `תגבור ניסיון! +${xp} XP`,
+      subtitle: rankUpLabel ? `עלית לדרגה: ${rankUpLabel}!` : 'מד הדרגה שלך זינק קדימה',
+    };
+  } else if (roll < 0.85) {
+    const pool: ConsumableId[] = ['boost_start_shield', 'boost_x2_start', 'boost_headstart_250'];
+    const picked: ConsumableId[] = [
+      pool[Math.floor(Math.random() * pool.length)],
+      pool[Math.floor(Math.random() * pool.length)],
+    ];
+    for (const id of picked) {
+      nextConsumables[id] = Math.min(MAX_CONSUMABLE_QTY, (nextConsumables[id] ?? 0) + 1);
+    }
+    const labels = picked.map((id) => FISH_MARKET_CONSUMABLES.find((c) => c.id === id)?.shortName ?? id);
+    reward = {
+      kind: 'consumables',
+      consumables: picked,
+      title: 'חבילת בוסטים לריצה!',
+      subtitle: `קיבלת: ${labels.join(' + ')}`,
+    };
+  } else {
+    nextTokens = Math.min(MAX_CONSUMABLE_QTY, nextTokens + 1);
+    nextCoins += 150;
+    reward = {
+      kind: 'jackpot',
+      coins: 150,
+      reviveTokens: 1,
+      title: 'ג׳קפוט המזח!',
+      subtitle: 'טוקן הצלה 1 + 150 מטבעות נוצצים!',
+    };
+  }
+
+  const updated: PlayerProfile = {
+    ...profile,
+    fishBalance: fish - PIER_CHEST_FISH_COST,
+    coinsBalance: nextCoins,
+    xp: nextXp,
+    consumables: nextConsumables,
+    reviveTokens: nextTokens,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { ok: true, profile: updated, reward };
 }
 
 export function openMysteryChest(profile: PlayerProfile): {

@@ -131,6 +131,23 @@ export function DailyChallengeModal({
           </div>
         </div>
 
+        <div
+          id="dc-fairness-note"
+          style={{
+            fontSize: '0.74rem',
+            fontWeight: 700,
+            color: '#94A3B8',
+            background: 'rgba(0, 212, 255, 0.08)',
+            border: '1px solid rgba(0, 212, 255, 0.22)',
+            borderRadius: 10,
+            padding: '6px 10px',
+            textAlign: 'center',
+            marginBottom: 8,
+          }}
+        >
+          בוסטים חד-פעמיים מושבתים באתגר היומי לשמירה על הגינות
+        </div>
+
         <div className="dc-tiers-section">
           <div className="dc-section-head">
             <span>יעדי מדליות ופרסים</span>

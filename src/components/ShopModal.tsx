@@ -4,10 +4,14 @@ import { GameAssets } from '../game/assets';
 import {
   CosmeticSlot,
   DEFAULT_SKIN_ID,
+  FISH_EXCLUSIVES,
+  FISH_MARKET_CONSUMABLES,
+  FISH_REVIVE_TOKEN_PRICE,
   getShopItem,
   getUpgradeNextPrice,
   isSkinId,
   MusicTrackId,
+  PIER_CHEST_FISH_COST,
   SHOP_CATEGORIES,
   SHOP_ITEMS,
   ShopCategory,
@@ -20,12 +24,15 @@ import {
   WORLD_CATALOG,
   WorldId,
 } from '../game/worlds';
-import { PlayerProfile } from '../game/types';
+import { ConsumableId, FishExclusiveId, PlayerProfile } from '../game/types';
+import { type PierLootChestReward } from '../services/profileService';
 import {
   BagIcon,
   BoltIcon,
+  ChestIcon,
   CrownIcon,
   FishHookIcon,
+  FishIcon,
   FlameIcon,
   GlobeIcon,
   MagnetIcon,
@@ -52,6 +59,12 @@ interface ShopModalProps {
   onToggleLyricsTicker?: () => void;
   onPreviewTrack: (trackId: MusicTrackId) => void;
   onStopPreview: () => void;
+  onBuyConsumable?: (id: ConsumableId) => { ok: true } | { ok: false; error: string };
+  onToggleArmConsumable?: (id: ConsumableId) => void;
+  onBuyReviveToken?: () => { ok: true } | { ok: false; error: string };
+  onBuyFishExclusive?: (id: FishExclusiveId) => { ok: true } | { ok: false; error: string };
+  onOpenPierChest?: () => { ok: true; reward: PierLootChestReward } | { ok: false; error: string };
+  onEquipLegendTitle?: () => void;
   onClose: () => void;
 }
 
@@ -70,9 +83,16 @@ export function ShopModal({
   onToggleShuffle,
   onPreviewTrack,
   onStopPreview,
+  onBuyConsumable,
+  onToggleArmConsumable,
+  onBuyReviveToken,
+  onBuyFishExclusive,
+  onOpenPierChest,
+  onEquipLegendTitle,
   onClose,
 }: ShopModalProps) {
   const [category, setCategory] = useState<ShopCategory>('outfit');
+  const [chestReward, setChestReward] = useState<PierLootChestReward | null>(null);
   const [previewSkinId, setPreviewSkinId] = useState<SkinId>(() =>
     isSkinId(profile.equipped.skin ?? '') ? (profile.equipped.skin as SkinId) : DEFAULT_SKIN_ID
   );
@@ -179,7 +199,20 @@ export function ShopModal({
               <canvas ref={canvasRef} className="shop-preview-canvas" id="shop-preview-canvas" />
               <div className="shop-wallet-chip" id="shop-wallet-balance">
                 <img src={assets.coinDataUrl} alt="" draggable={false} />
-                <span>{profile.coinsBalance.toLocaleString('he-IL')}</span>
+                <span className="tabular-nums">{profile.coinsBalance.toLocaleString('he-IL')}</span>
+              </div>
+              <div
+                className="shop-wallet-chip"
+                id="shop-fish-balance"
+                style={{
+                  left: 'auto',
+                  right: 10,
+                  borderColor: 'rgba(0, 212, 255, 0.45)',
+                  color: '#7DD3FC',
+                }}
+              >
+                <FishIcon size={15} color="#00D4FF" />
+                <span className="tabular-nums">{(profile.fishBalance ?? 0).toLocaleString('he-IL')}</span>
               </div>
               {previewSkinItem && (
                 <div className="shop-preview-label" id="shop-preview-skin-name">
@@ -212,6 +245,8 @@ export function ShopModal({
             >
               {cat.id === 'outfit' ? (
                 <CrownIcon />
+              ) : cat.id === 'fish_market' ? (
+                <FishIcon />
               ) : cat.id === 'trail' ? (
                 <SparkleIcon />
               ) : cat.id === 'effect' ? (
@@ -229,6 +264,282 @@ export function ShopModal({
         </div>
 
         <div className="shop-items-list">
+          {category === 'fish_market' && (
+            <div className="fish-market-wrap" id="fish-market-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {chestReward && (
+                <div
+                  className="pier-chest-reward-banner"
+                  id="pier-chest-reward-banner"
+                  role="status"
+                  style={{
+                    background: 'linear-gradient(135deg, rgba(255, 184, 0, 0.18), rgba(0, 212, 255, 0.18))',
+                    border: '1.5px solid #FFB800',
+                    borderRadius: 14,
+                    padding: '10px 12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                  }}
+                >
+                  <ChestIcon size={26} color="#FFB800" />
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 900, fontSize: '0.88rem', color: '#FEF08A' }}>
+                      {chestReward.title}
+                    </div>
+                    <div style={{ fontSize: '0.76rem', color: '#E2E8F0' }}>{chestReward.subtitle}</div>
+                  </div>
+                </div>
+              )}
+
+              {/* Pillar A: Pre-Run Consumable Boosts */}
+              <div className="fish-market-section-title" style={{ fontSize: '0.78rem', fontWeight: 900, color: '#00D4FF' }}>
+                בוסטים לריצה הבאה (עד 9 במלאי)
+              </div>
+              {FISH_MARKET_CONSUMABLES.map((c) => {
+                const qty = profile.consumables?.[c.id] ?? 0;
+                const armed = Boolean(profile.armedConsumables?.[c.id]);
+                const isMax = qty >= c.maxQty;
+                const canAfford = (profile.fishBalance ?? 0) >= c.priceFish;
+                return (
+                  <div key={c.id} className={`shop-item-row ${armed ? 'equipped' : ''}`} id={`shop-item-${c.id}`}>
+                    <div className="shop-item-badge" style={{ backgroundColor: c.accentColor }}>
+                      {c.id === 'boost_start_shield' ? (
+                        <ShieldIcon size={21} color="#0B0F17" />
+                      ) : c.id === 'boost_x2_start' ? (
+                        <FlameIcon size={21} color="#0B0F17" />
+                      ) : (
+                        <BoltIcon size={21} color="#0B0F17" />
+                      )}
+                    </div>
+                    <div className="shop-item-info">
+                      <div className="shop-item-name">
+                        <span>{c.name}</span>
+                        <span className="upgrade-lvl-tag" dir="ltr">
+                          {qty}/{c.maxQty}
+                        </span>
+                      </div>
+                      <div className="shop-item-desc">{c.description}</div>
+                    </div>
+                    <div className="shop-row-actions" style={{ display: 'flex', gap: 5 }}>
+                      {qty > 0 && (
+                        <button
+                          type="button"
+                          id={`toggle-arm-${c.id}`}
+                          className={`shop-action-btn ${armed ? 'unequip' : 'equip'}`}
+                          onClick={() => onToggleArmConsumable?.(c.id)}
+                          style={{ padding: '6px 9px', fontSize: '0.72rem' }}
+                        >
+                          {armed ? 'חמוש ✓' : 'חמש'}
+                        </button>
+                      )}
+                      {isMax ? (
+                        <span className="shop-max-pill">מקסימום</span>
+                      ) : (
+                        <button
+                          type="button"
+                          id={`buy-${c.id}`}
+                          className="shop-action-btn buy"
+                          disabled={!canAfford}
+                          onClick={() => {
+                            const res = onBuyConsumable?.(c.id);
+                            if (res?.ok) {
+                              setFeedback({ kind: 'success', text: `נרכש "${c.name}"!` });
+                            } else if (res && !res.ok) {
+                              setFeedback({ kind: 'error', text: res.error });
+                            }
+                          }}
+                          style={{
+                            background: 'linear-gradient(180deg, #00D4FF 0%, #0284C7 100%)',
+                            color: '#0B0F17',
+                          }}
+                        >
+                          <FishIcon size={14} color="#0B0F17" />
+                          <span>{c.priceFish}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Pillar B: Fish Revive Token */}
+              <div className="fish-market-section-title" style={{ fontSize: '0.78rem', fontWeight: 900, color: '#FFB800', marginTop: 4 }}>
+                הזדמנות שנייה בדגים
+              </div>
+              {(() => {
+                const tokens = profile.reviveTokens ?? 0;
+                const isMax = tokens >= 9;
+                const canAfford = (profile.fishBalance ?? 0) >= FISH_REVIVE_TOKEN_PRICE;
+                return (
+                  <div className="shop-item-row" id="shop-item-revive_token">
+                    <div className="shop-item-badge" style={{ backgroundColor: '#FFB800' }}>
+                      <ShieldIcon size={21} color="#0B0F17" />
+                    </div>
+                    <div className="shop-item-info">
+                      <div className="shop-item-name">
+                        <span>טוקן הצלה</span>
+                        <span className="upgrade-lvl-tag" dir="ltr">
+                          {tokens}/9
+                        </span>
+                      </div>
+                      <div className="shop-item-desc">מאפשר המשך ריצה מיידי בחינם בעת התרסקות (עד 1 בריצה)</div>
+                    </div>
+                    <div className="shop-row-actions">
+                      {isMax ? (
+                        <span className="shop-max-pill">מקסימום</span>
+                      ) : (
+                        <button
+                          type="button"
+                          id="buy-revive_token"
+                          className="shop-action-btn buy"
+                          disabled={!canAfford}
+                          onClick={() => {
+                            const res = onBuyReviveToken?.();
+                            if (res?.ok) {
+                              setFeedback({ kind: 'success', text: 'נרכש טוקן הצלה!' });
+                            } else if (res && !res.ok) {
+                              setFeedback({ kind: 'error', text: res.error });
+                            }
+                          }}
+                          style={{
+                            background: 'linear-gradient(180deg, #00D4FF 0%, #0284C7 100%)',
+                            color: '#0B0F17',
+                          }}
+                        >
+                          <FishIcon size={14} color="#0B0F17" />
+                          <span>{FISH_REVIVE_TOKEN_PRICE}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Pillar C: Pier Loot Chest & Fish-Exclusive Items */}
+              <div className="fish-market-section-title" style={{ fontSize: '0.78rem', fontWeight: 900, color: '#FDE047', marginTop: 4 }}>
+                בלעדי לדייגים ותיבת שלל
+              </div>
+
+              <div className="shop-item-row" id="shop-item-pier_loot_chest">
+                <div className="shop-item-badge" style={{ backgroundColor: '#FFB800' }}>
+                  <ChestIcon size={21} color="#0B0F17" />
+                </div>
+                <div className="shop-item-info">
+                  <div className="shop-item-name">
+                    <span>תיבת השלל של המזח</span>
+                    <span className="owned-tag" style={{ background: 'rgba(0,212,255,0.16)', color: '#7DD3FC' }}>
+                      בלעדי לדגים
+                    </span>
+                  </div>
+                  <div className="shop-item-desc">
+                    שק מטבעות, בוסט XP, חבילת בוסטים לריצה או ג׳קפוט טוקן + מטבעות!
+                  </div>
+                </div>
+                <div className="shop-row-actions">
+                  <button
+                    type="button"
+                    id="buy-pier_loot_chest"
+                    className="shop-action-btn buy"
+                    disabled={(profile.fishBalance ?? 0) < PIER_CHEST_FISH_COST}
+                    onClick={() => {
+                      const res = onOpenPierChest?.();
+                      if (res?.ok) {
+                        setChestReward(res.reward);
+                        setFeedback({ kind: 'success', text: res.reward.title });
+                      } else if (res && !res.ok) {
+                        setFeedback({ kind: 'error', text: res.error });
+                      }
+                    }}
+                    style={{
+                      background: 'linear-gradient(180deg, #FFB800 0%, #D97706 100%)',
+                      color: '#0B0F17',
+                    }}
+                  >
+                    <FishIcon size={14} color="#0B0F17" />
+                    <span>{PIER_CHEST_FISH_COST}</span>
+                  </button>
+                </div>
+              </div>
+
+              {FISH_EXCLUSIVES.map((ex) => {
+                const owned = Boolean(profile.ownedFishExclusives?.includes(ex.id));
+                const canAfford = (profile.fishBalance ?? 0) >= ex.priceFish;
+                const isEquipped =
+                  ex.id === 'title_fishing_legend'
+                    ? profile.equippedTitle === 'אגדת החכה'
+                    : ex.id === 'fx_golden_fish_shower'
+                      ? profile.equipped.effect === 'fx_golden_fish_shower'
+                      : profile.equipped.trail === 'trail_golden_fish_bubbles';
+
+                return (
+                  <div key={ex.id} className={`shop-item-row ${isEquipped ? 'equipped' : ''}`} id={`shop-item-ex-${ex.id}`}>
+                    <div className="shop-item-badge" style={{ backgroundColor: ex.accentColor }}>
+                      {ex.id === 'title_fishing_legend' ? (
+                        <CrownIcon size={21} color="#0B0F17" />
+                      ) : ex.id === 'fx_golden_fish_shower' ? (
+                        <TrophyIcon size={21} color="#0B0F17" />
+                      ) : (
+                        <SparkleIcon size={21} color="#0B0F17" />
+                      )}
+                    </div>
+                    <div className="shop-item-info">
+                      <div className="shop-item-name">
+                        <span>{ex.name}</span>
+                        <span className="owned-tag" style={{ background: 'rgba(0,212,255,0.16)', color: '#7DD3FC' }}>
+                          בלעדי לדגים · {ex.rarity}
+                        </span>
+                      </div>
+                      <div className="shop-item-desc">{ex.description}</div>
+                    </div>
+                    <div className="shop-row-actions">
+                      {!owned ? (
+                        <button
+                          type="button"
+                          id={`buy-ex-${ex.id}`}
+                          className="shop-action-btn buy"
+                          disabled={!canAfford}
+                          onClick={() => {
+                            const res = onBuyFishExclusive?.(ex.id);
+                            if (res?.ok) {
+                              setFeedback({ kind: 'success', text: `תתחדש! "${ex.name}" נרכש והופעל!` });
+                            } else if (res && !res.ok) {
+                              setFeedback({ kind: 'error', text: res.error });
+                            }
+                          }}
+                          style={{
+                            background: 'linear-gradient(180deg, #00D4FF 0%, #0284C7 100%)',
+                            color: '#0B0F17',
+                          }}
+                        >
+                          <FishIcon size={14} color="#0B0F17" />
+                          <span>{ex.priceFish}</span>
+                        </button>
+                      ) : isEquipped ? (
+                        <span className="shop-active-pill">פעיל ✓</span>
+                      ) : (
+                        <button
+                          type="button"
+                          id={`equip-ex-${ex.id}`}
+                          className="shop-action-btn equip"
+                          onClick={() => {
+                            if (ex.id === 'title_fishing_legend') {
+                              onEquipLegendTitle?.();
+                            } else {
+                              onToggleEquip(ex.id);
+                            }
+                            setFeedback({ kind: 'success', text: `"${ex.name}" הופעל!` });
+                          }}
+                        >
+                          הפעל
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {category === 'world' &&
             WORLD_CATALOG.map((w) => {
               const owned =
@@ -524,16 +835,40 @@ export function ShopModal({
                       )}
 
                       {!owned ? (
-                        <button
-                          type="button"
-                          id={`buy-${item.id}`}
-                          className="shop-action-btn buy"
-                          disabled={!canAfford}
-                          onClick={() => handleBuy(item.id, item.name)}
-                        >
-                          <img src={assets.coinDataUrl} alt="" style={{ width: 15, height: 15 }} />
-                          <span>{item.price}</span>
-                        </button>
+                        item.isFishExclusive && item.fishPrice ? (
+                          <button
+                            type="button"
+                            id={`buy-${item.id}`}
+                            className="shop-action-btn buy fish-buy"
+                            disabled={(profile.fishBalance ?? 0) < item.fishPrice}
+                            onClick={() => {
+                              const res = onBuyFishExclusive?.(item.id as FishExclusiveId);
+                              if (res?.ok) {
+                                setFeedback({ kind: 'success', text: `תתחדש! "${item.name}" נרכש בדגים והופעל` });
+                              } else if (res && !res.ok) {
+                                setFeedback({ kind: 'error', text: res.error });
+                              }
+                            }}
+                            style={{
+                              background: 'linear-gradient(180deg, #00D4FF 0%, #0284C7 100%)',
+                              color: '#0B0F17',
+                            }}
+                          >
+                            <FishIcon size={14} color="#0B0F17" />
+                            <span>{item.fishPrice}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            id={`buy-${item.id}`}
+                            className="shop-action-btn buy"
+                            disabled={!canAfford}
+                            onClick={() => handleBuy(item.id, item.name)}
+                          >
+                            <img src={assets.coinDataUrl} alt="" style={{ width: 15, height: 15 }} />
+                            <span>{item.price}</span>
+                          </button>
+                        )
                       ) : equipped ? (
                         isMusic || isSkin ? (
                           <span className="shop-active-pill">פעיל ✓</span>

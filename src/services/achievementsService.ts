@@ -170,6 +170,9 @@ export function getUnlockedProfileTitles(profile: PlayerProfile): string[] {
       titles.push(ach.profileTitle);
     }
   }
+  if (profile.ownedFishExclusives?.includes('title_fishing_legend')) {
+    titles.push('אגדת החכה');
+  }
   return titles;
 }
 

@@ -25,6 +25,7 @@ import {
   Spawner,
 } from './spawner';
 import {
+  ArmedConsumables,
   CameraZoomMode,
   CloudEntity,
   CollectibleEntity,
@@ -61,6 +62,8 @@ const HOVER_DURATION = 3.6;
 const GOLDEN_RUSH_DURATION = 4.5;
 const GIANT_BANANA_DURATION = 4.0;
 const MAGNET_DURATION = 6.0;
+const OPENING_X2_DURATION = 20.0;
+const HEADSTART_TARGET_DIST = 250;
 
 const GLOBAL_BOOST_COOLDOWN_TIME = 21.0;
 const GLOBAL_BOOST_COOLDOWN_DIST = 290;
@@ -187,6 +190,12 @@ export class GameEngine {
   private scoreDeltaTimer = 0;
   private coinDeltaAccum = 0;
   private coinDeltaTimer = 0;
+  private fishEarned = 0;
+  private fishDeltaAccum = 0;
+  private fishDeltaTimer = 0;
+  private openingX2Timer = 0;
+  private openingX2BonusDist = 0;
+  private headstartActive = false;
   private eventBanner: string | null = null;
   private eventBannerTimer = 0;
   private nearMissThrottleTimer = 0;
@@ -440,6 +449,7 @@ export class GameEngine {
 
   private isMajorBoostActive(): boolean {
     return (
+      this.headstartActive ||
       this.player.turboTimer > 0 ||
       this.feverTimer > 0 ||
       this.player.hoverBoardTimer > 0 ||
@@ -485,8 +495,9 @@ export class GameEngine {
 
   private addScoreDelta(pts: number): void {
     if (pts <= 0) return;
-    this.bonusScore += pts;
-    this.scoreDeltaAccum += pts;
+    const boosted = this.openingX2Timer > 0 ? pts * 2 : pts;
+    this.bonusScore += boosted;
+    this.scoreDeltaAccum += boosted;
     this.scoreDeltaTimer = DELTA_POPUP_DURATION;
   }
 
@@ -495,6 +506,13 @@ export class GameEngine {
     this.coinsEarned += coins;
     this.coinDeltaAccum += coins;
     this.coinDeltaTimer = DELTA_POPUP_DURATION;
+  }
+
+  private addFishDelta(fish: number): void {
+    if (fish <= 0) return;
+    this.fishEarned += fish;
+    this.fishDeltaAccum += fish;
+    this.fishDeltaTimer = DELTA_POPUP_DURATION;
   }
 
   private showEventBanner(text: string): void {
@@ -522,7 +540,11 @@ export class GameEngine {
   public startGame(
     startWithFreeShield = false,
     forceTutorial = false,
-    options?: { mode?: RunMode; duelTarget?: DuelTarget | null }
+    options?: {
+      mode?: RunMode;
+      duelTarget?: DuelTarget | null;
+      armedConsumables?: Partial<ArmedConsumables>;
+    }
   ): void {
     try {
       this.sound.unlock();
@@ -533,7 +555,8 @@ export class GameEngine {
     this.duelTarget = options?.duelTarget ?? null;
     this.spawner.reset(this.mode === 'daily_challenge' ? getTodaySeedKey() : undefined);
     this.player = createInitialPlayer();
-    if (startWithFreeShield) {
+    const armed = this.mode === 'daily_challenge' ? undefined : options?.armedConsumables;
+    if (startWithFreeShield || armed?.boost_start_shield) {
       this.player.hasShield = true;
     }
     this.obstacles = [];
@@ -545,6 +568,10 @@ export class GameEngine {
     this.runTime = 0;
     this.bonusScore = 0;
     this.coinsEarned = 0;
+    this.fishEarned = 0;
+    this.openingX2Timer = armed?.boost_x2_start ? OPENING_X2_DURATION : 0;
+    this.openingX2BonusDist = 0;
+    this.headstartActive = Boolean(armed?.boost_headstart_250);
     this.isNewHighScore = false;
     this.comboCount = 0;
     this.comboTimer = 0;
@@ -578,6 +605,8 @@ export class GameEngine {
     this.scoreDeltaTimer = 0;
     this.coinDeltaAccum = 0;
     this.coinDeltaTimer = 0;
+    this.fishDeltaAccum = 0;
+    this.fishDeltaTimer = 0;
     this.eventBanner = null;
     this.eventBannerTimer = 0;
     this.nearMissThrottleTimer = 0;
@@ -596,9 +625,9 @@ export class GameEngine {
     this.bufferedAction = null;
     this.bufferedActionTimer = 0;
 
-    const qaDist = forceTutorial ? 0 : this.readLocalQaDistance();
+    const qaDist = forceTutorial || this.headstartActive ? 0 : this.readLocalQaDistance();
 
-    if (forceTutorial || (qaDist === 0 && this.needsFirstRunTutorial())) {
+    if (!this.headstartActive && (forceTutorial || (qaDist === 0 && this.needsFirstRunTutorial()))) {
       this.tutorialStep = 0;
       this.tutorialPrompt = null;
       this.obstacles.push(
@@ -624,6 +653,12 @@ export class GameEngine {
       }
     }
 
+    if (this.headstartActive) {
+      this.showEventBanner('🚀 זינוק פתיחה 250מ׳!');
+    } else if (this.openingX2Timer > 0) {
+      this.showEventBanner('⚡ מכפיל פתיחה x2!');
+    }
+
     this.phase = 'playing';
     this.sound.setTempoScale(1.0);
     this.sound.startMusic();
@@ -641,6 +676,9 @@ export class GameEngine {
     this.player = createInitialPlayer();
     this.feverProgress = 0;
     this.feverTimer = 0;
+    this.openingX2Timer = 0;
+    this.openingX2BonusDist = 0;
+    this.headstartActive = false;
     this.boostCooldownTime = 0;
     this.boostCooldownDist = 0;
     this.boostExpiring = false;
@@ -649,6 +687,8 @@ export class GameEngine {
     this.scoreDeltaTimer = 0;
     this.coinDeltaAccum = 0;
     this.coinDeltaTimer = 0;
+    this.fishDeltaAccum = 0;
+    this.fishDeltaTimer = 0;
     this.eventBanner = null;
     this.eventBannerTimer = 0;
     this.reviveTimer = 0;
@@ -788,10 +828,14 @@ export class GameEngine {
   }
 
   private getCurrentScore(): number {
-    return Math.floor(this.distance * this.getUpgradeMultiplier()) + this.bonusScore;
+    return (
+      Math.floor((this.distance + this.openingX2BonusDist) * this.getUpgradeMultiplier()) +
+      this.bonusScore
+    );
   }
 
   private getEffectiveSpeed(): number {
+    if (this.headstartActive) return 44.0;
     const base = computeBaseSpeed(this.distance, this.runTime);
     if (this.player.turboTimer > 0) return Math.min(MAX_BOOST_SPEED, base * 1.26);
     if (this.feverTimer > 0) return Math.min(38.0, base * 1.18);
@@ -870,6 +914,10 @@ export class GameEngine {
       this.coinDeltaTimer = Math.max(0, this.coinDeltaTimer - dt);
       if (this.coinDeltaTimer === 0) this.coinDeltaAccum = 0;
     }
+    if (this.fishDeltaTimer > 0) {
+      this.fishDeltaTimer = Math.max(0, this.fishDeltaTimer - dt);
+      if (this.fishDeltaTimer === 0) this.fishDeltaAccum = 0;
+    }
     if (this.eventBannerTimer > 0) {
       this.eventBannerTimer = Math.max(0, this.eventBannerTimer - dt);
       if (this.eventBannerTimer === 0) this.eventBanner = null;
@@ -914,6 +962,37 @@ export class GameEngine {
     const speed = this.getEffectiveSpeed();
     const deltaDist = speed * simDt;
     this.distance += deltaDist;
+    if (this.openingX2Timer > 0) {
+      this.openingX2BonusDist += deltaDist;
+      this.openingX2Timer = Math.max(0, this.openingX2Timer - simDt);
+    }
+    if (this.headstartActive) {
+      this.jetParticleAccum += simDt;
+      if (this.jetParticleAccum >= 0.05) {
+        this.jetParticleAccum = 0;
+        this.spawnTurboJetParticle();
+      }
+      const projHead = this.getProjection(0);
+      for (const o of this.obstacles) {
+        if (o.kind !== 'ramp' && !o.smashed && o.z <= 4.5 && o.z >= -1.5) {
+          o.smashed = true;
+          o.smashTime = 0;
+          o.smashVx = (o.lane <= this.player.laneX ? -1 : 1) * 200;
+          o.smashVy = -240;
+          o.smashRot = 5;
+          const pos = project(projHead, o.lane, Math.max(0, o.z), 0.35);
+          this.spawnBurst(pos.x, pos.y, 5, ['#22c55e', '#fde68a'], 'rect');
+        }
+      }
+      if (this.distance >= HEADSTART_TARGET_DIST) {
+        this.headstartActive = false;
+        this.player.invulnTimer = 1.2;
+        this.obstacles = this.obstacles.filter((o) => o.z > 24);
+        this.turboCooldownTimer = 15.0;
+        this.triggerGlobalBoostCooldown();
+        this.showEventBanner('🚀 נחיתה בטוחה!');
+      }
+    }
     this.updateSeagullEvent(simDt);
     this.updateGhostTrace();
 
@@ -1498,6 +1577,7 @@ export class GameEngine {
         this.addScoreDelta(pts);
         const goldenBonusCoins = c.isGolden ? (luckyLvl >= 5 ? 2 : luckyLvl >= 3 ? 1 : 0) : 0;
         this.addCoinDelta((c.isGolden ? 2 : 1) + goldenBonusCoins);
+        this.addFishDelta(c.isGolden ? 2 : 1);
         this.player.rodWhip = 1.0;
         this.sound.playFish();
         this.spawnBurst(
@@ -1702,7 +1782,7 @@ export class GameEngine {
     this.killedBy = undefined;
     this.reviveTimer = 0;
     this.obstacles = this.obstacles.filter((o) => o.z > 28);
-    this.player.invulnTimer = 3.0;
+    this.player.invulnTimer = 1.8;
     this.player.hitTimer = 0;
     this.player.crashProgress = 0;
     this.phase = 'paused';
@@ -1790,6 +1870,9 @@ export class GameEngine {
     } else if (trailId === 'trail_eggplant') {
       palette = ['#a855f7', '#ec4899'];
       shape = 'drop';
+    } else if (trailId === 'trail_golden_fish_bubbles') {
+      palette = ['#bae6fd', '#38bdf8', '#fef08a', '#FFB800'];
+      shape = Math.random() < 0.72 ? 'bubble' : 'star';
     }
 
     this.pushParticle({
@@ -1801,7 +1884,7 @@ export class GameEngine {
       color: palette[Math.floor(Math.random() * palette.length)],
       life: 0.34 + Math.random() * 0.16,
       maxLife: 0.5,
-      gravity: trailId === 'trail_eggplant' ? -70 : 35,
+      gravity: trailId === 'trail_eggplant' || trailId === 'trail_golden_fish_bubbles' ? -70 : 35,
       shape,
       rotation: Math.random() * Math.PI * 2,
       vRot: (Math.random() - 0.5) * 5,
@@ -1818,6 +1901,9 @@ export class GameEngine {
       this.spawnBurst(x, y - 24, 10, ['#fef08a', '#818cf8', '#22d3ee'], 'star');
     } else if (fx === 'fx_hummus_party') {
       this.spawnBurst(x, y - 16, 9, ['#facc15', '#fde68a', '#d97706'], 'circle');
+    } else if (fx === 'fx_golden_fish_shower') {
+      this.spawnBurst(x, y - 22, 12, ['#FFB800', '#fef08a', '#38bdf8'], 'drop');
+      this.spawnBurst(x, y - 26, 6, ['#fef08a', '#FFB800'], 'star');
     }
   }
 
@@ -2119,10 +2205,11 @@ export class GameEngine {
           this.seagullTimer = 0;
           if (!this.seagullRobbedInEvent) {
             this.seagullsSurvived++;
+            this.addFishDelta(3);
             this.addCoinDelta(30);
             this.addScoreDelta(50);
             this.sound.playNewHighScore();
-            this.showEventBanner('+30 בונוס שחף!');
+            this.showEventBanner('+30 מטבעות · +3 דגים!');
             // Drop a celebratory arc of golden fish & bonus coins
             const lanes: Lane[] = [-1, 0, 1];
             lanes.forEach((ln, idx) => {
@@ -2216,6 +2303,7 @@ export class GameEngine {
       coinsEarned: this.coinsEarned,
       totalCoins:
         this.walletCoins + (this.phase === 'playing' || this.phase === 'revive' ? this.coinsEarned : 0),
+      fishEarned: this.fishEarned,
       maxCombo: this.maxCombo,
       obstaclesSmashed: this.obstaclesSmashed,
       obstaclesJumped: this.obstaclesJumped,
@@ -2236,7 +2324,10 @@ export class GameEngine {
     const distance = Math.floor(this.distance);
     const speedMetersPerSec = Math.round(this.getEffectiveSpeed());
     const difficultyPhase = getDifficultyPhase(this.distance, this.runTime);
-    const multiplier = computeMultiplier(this.comboCount) * (this.feverTimer > 0 ? 3 : 1);
+    const multiplier =
+      computeMultiplier(this.comboCount) *
+      (this.feverTimer > 0 ? 3 : 1) *
+      (this.openingX2Timer > 0 ? 2 : 1);
     const turboActive = this.player.turboTimer > 0;
     const turboRatio = turboActive ? Math.max(0, this.player.turboTimer / this.player.turboDuration) : 0;
     const feverActive = this.feverTimer > 0;
@@ -2264,6 +2355,12 @@ export class GameEngine {
         : 0;
     const magnetRemainingRatio =
       this.player.magnetTimer > 0 ? Math.max(0, this.player.magnetTimer / MAGNET_DURATION) : 0;
+    const openingX2RemainingRatio =
+      this.openingX2Timer > 0 ? Math.max(0, this.openingX2Timer / OPENING_X2_DURATION) : 0;
+    const headstartActive = this.headstartActive;
+    const headstartRemainingRatio = headstartActive
+      ? Math.max(0, Math.min(1, (HEADSTART_TARGET_DIST - this.distance) / HEADSTART_TARGET_DIST))
+      : 0;
 
     const targetRivalDist =
       this.rivalDistance > 40 ? this.rivalDistance : this.bestDistance >= 40 ? this.bestDistance : 0;
@@ -2278,8 +2375,9 @@ export class GameEngine {
 
     const scoreDeltaPopup = this.scoreDeltaTimer > 0 ? this.scoreDeltaAccum : 0;
     const coinDeltaPopup = this.coinDeltaTimer > 0 ? this.coinDeltaAccum : 0;
+    const fishDeltaPopup = this.fishDeltaTimer > 0 ? this.fishDeltaAccum : 0;
 
-    const sig = `${this.phase}|${this.mode}|${score}|${distance}|${this.highScore}|${this.coinsEarned}|${totalCoins}|${speedMetersPerSec}|${difficultyPhase}|${this.comboCount}|${multiplier}|${this.player.hasShield}|${this.player.invulnTimer.toFixed(1)}|${magnetLevel}|${this.player.turboCharge}|${turboActive}|${turboRatio.toFixed(2)}|${this.feverProgress.toFixed(2)}|${feverActive}|${feverRemainingRatio.toFixed(2)}|${goldenRushActive}|${goldenRushRemainingRatio.toFixed(2)}|${hoverRemainingRatio.toFixed(2)}|${giantBananaRemainingRatio.toFixed(2)}|${magnetRemainingRatio.toFixed(2)}|${this.boostExpiring}|${boostCooldownActive}|${this.eventBanner ?? ''}|${scoreDeltaPopup}|${coinDeltaPopup}|${this.floatingTexts.length}|${this.tutorialPrompt ?? ''}|${showRival ? remainingToRival : ''}|${this.duelTarget ? this.duelTarget.targetScore : ''}|${this.reviveTimer.toFixed(1)}|${beatPulse > 0.55 ? 1 : 0}|${muted}|${musicMuted}|${activeTrack}|${currentLyric ?? ''}`;
+    const sig = `${this.phase}|${this.mode}|${score}|${distance}|${this.highScore}|${this.coinsEarned}|${totalCoins}|${this.fishEarned}|${fishDeltaPopup}|${speedMetersPerSec}|${difficultyPhase}|${this.comboCount}|${multiplier}|${this.player.hasShield}|${this.player.invulnTimer.toFixed(1)}|${magnetLevel}|${this.player.turboCharge}|${turboActive}|${turboRatio.toFixed(2)}|${this.feverProgress.toFixed(2)}|${feverActive}|${feverRemainingRatio.toFixed(2)}|${goldenRushActive}|${goldenRushRemainingRatio.toFixed(2)}|${hoverRemainingRatio.toFixed(2)}|${giantBananaRemainingRatio.toFixed(2)}|${magnetRemainingRatio.toFixed(2)}|${openingX2RemainingRatio.toFixed(2)}|${headstartActive}|${headstartRemainingRatio.toFixed(2)}|${this.boostExpiring}|${boostCooldownActive}|${this.eventBanner ?? ''}|${scoreDeltaPopup}|${coinDeltaPopup}|${this.floatingTexts.length}|${this.tutorialPrompt ?? ''}|${showRival ? remainingToRival : ''}|${this.duelTarget ? this.duelTarget.targetScore : ''}|${this.reviveTimer.toFixed(1)}|${beatPulse > 0.55 ? 1 : 0}|${muted}|${musicMuted}|${activeTrack}|${currentLyric ?? ''}`;
     if (!force && sig === this.lastHudSignature) return;
     this.lastHudSignature = sig;
 
@@ -2291,6 +2389,8 @@ export class GameEngine {
       highScore: this.highScore,
       coinsEarned: this.coinsEarned,
       totalCoins,
+      fishEarned: this.fishEarned,
+      fishDeltaPopup,
       speedMetersPerSec,
       difficultyPhase,
       comboCount: this.comboCount,
@@ -2309,6 +2409,9 @@ export class GameEngine {
       hoverRemainingRatio,
       giantBananaRemainingRatio,
       magnetRemainingRatio,
+      openingX2RemainingRatio,
+      headstartActive,
+      headstartRemainingRatio,
       seagullActive: this.seagullPhase !== 'idle',
       seagullWarningLane: this.seagullPhase === 'warning' ? this.seagullLane : null,
       tutorialPrompt: this.tutorialPrompt,
@@ -2521,6 +2624,30 @@ export class GameEngine {
           ...upgrades,
         };
       },
+      spawnTestGoldenFish: (lane: Lane = 0, z = 12, yWorld = 1.42) => {
+        engine.collectibles.push({
+          id: 96000 + Math.floor(Math.random() * 10000),
+          kind: 'fish',
+          lane,
+          laneX: lane,
+          z,
+          yWorld,
+          bobPhase: 0,
+          isGolden: true,
+          collected: false,
+          magnetized: false,
+        });
+      },
+      triggerSeagullSurvival: () => {
+        engine.seagullsSurvived++;
+        engine.addFishDelta(3);
+        engine.addCoinDelta(30);
+        engine.addScoreDelta(50);
+        engine.emitHud(true);
+      },
+      startRunWithConsumables: (armed: Partial<ArmedConsumables>, mode: RunMode = 'normal') => {
+        engine.startGame(false, false, { mode, armedConsumables: armed });
+      },
       getCollectiblesSnapshot: () =>
         engine.collectibles.map((c) => ({
           kind: c.kind,
@@ -2541,12 +2668,16 @@ export class GameEngine {
         hasShield: engine.player.hasShield,
         score: engine.getCurrentScore(),
         coinsEarned: engine.coinsEarned,
+        fishEarned: engine.fishEarned,
         distance: Math.floor(engine.distance),
         worldId: engine.equippedWorld,
         shieldBreakCooldownTimer: Number(engine.shieldBreakCooldownTimer.toFixed(2)),
         turboCooldownTimer: Number(engine.turboCooldownTimer.toFixed(2)),
         invulnTimer: Number(engine.player.invulnTimer.toFixed(2)),
         turboTimer: Number(engine.player.turboTimer.toFixed(2)),
+        openingX2Timer: Number(engine.openingX2Timer.toFixed(2)),
+        headstartActive: engine.headstartActive,
+        revivedUsed: engine.reviveUsed,
       }),
     };
   }

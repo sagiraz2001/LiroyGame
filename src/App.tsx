@@ -3,9 +3,27 @@ import { initAnalytics } from './firebase';
 import { createPlaceholderAssets, GameAssets, loadGameAssets } from './game/assets';
 import { SoundEngine } from './game/audio';
 import { GameEngine } from './game/engine';
-import { DEFAULT_SKIN_ID, DEFAULT_TRACK_ID, isSkinId, MusicTrackId, UpgradeId } from './game/shopCatalog';
+import {
+  COIN_REVIVE_COST,
+  DEFAULT_SKIN_ID,
+  DEFAULT_TRACK_ID,
+  FISH_REVIVE_COST,
+  FISH_TITLE_LEGEND_LABEL,
+  isSkinId,
+  MusicTrackId,
+  UpgradeId,
+} from './game/shopCatalog';
 import { DEFAULT_WORLD_ID, WorldId } from './game/worlds';
-import { CameraZoomMode, DuelTarget, HudSnapshot, InputAction, PlayerProfile, RunStats } from './game/types';
+import {
+  CameraZoomMode,
+  ConsumableId,
+  DuelTarget,
+  FishExclusiveId,
+  HudSnapshot,
+  InputAction,
+  PlayerProfile,
+  RunStats,
+} from './game/types';
 import {
   ACHIEVEMENTS,
   getClaimedTier,
@@ -25,15 +43,21 @@ import {
   toggleOrientationMode,
 } from './services/orientationService';
 import {
+  buyConsumableWithFish,
+  buyFishExclusive,
+  buyReviveTokenWithFish,
   claimAchievement,
   claimDailyMission,
   claimDailyStreakReward,
   claimWeeklyMission,
+  consumeArmedConsumablesForRun,
   consumePendingFreeShield,
+  equipProfileTitle,
   equipWorld,
   grantDebugCoins,
   loadLocalProfile,
   openMysteryChest,
+  openPierLootChest,
   purchaseShopItem,
   purchaseUpgrade,
   purchaseWorld,
@@ -41,8 +65,10 @@ import {
   signInWithGoogle,
   signOutUser,
   spendReviveCoins,
+  spendReviveFish,
   subscribeAuthState,
   syncProfileToFirestore,
+  toggleArmedConsumable,
   toggleEquipItem,
   toggleGhostRival,
   toggleLyricsTicker,
@@ -72,8 +98,6 @@ type ActiveModal =
   | 'chest'
   | 'profile';
 
-const REVIVE_COST = 75;
-
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -89,6 +113,8 @@ const INITIAL_HUD: HudSnapshot = {
   highScore: 0,
   coinsEarned: 0,
   totalCoins: 0,
+  fishEarned: 0,
+  fishDeltaPopup: 0,
   speedMetersPerSec: 17,
   difficultyPhase: 1,
   comboCount: 0,
@@ -107,6 +133,9 @@ const INITIAL_HUD: HudSnapshot = {
   hoverRemainingRatio: 0,
   giantBananaRemainingRatio: 0,
   magnetRemainingRatio: 0,
+  openingX2RemainingRatio: 0,
+  headstartActive: false,
+  headstartRemainingRatio: 0,
   seagullActive: false,
   seagullWarningLane: null,
   tutorialPrompt: null,
@@ -133,6 +162,7 @@ const INITIAL_HUD: HudSnapshot = {
     isNewHighScore: false,
     coinsEarned: 0,
     totalCoins: 0,
+    fishEarned: 0,
     maxCombo: 0,
     obstaclesSmashed: 0,
     obstaclesJumped: 0,
@@ -596,11 +626,17 @@ export function App() {
     setPreviewingTrackId(null);
     setActiveModal('none');
     soundRef.current?.unlock();
-    const hadFreeShield = Boolean(profileRef.current.pendingFreeShield);
+    let curr = profileRef.current;
+    const hadFreeShield = Boolean(curr.pendingFreeShield);
     if (hadFreeShield) {
-      setProfile(consumePendingFreeShield(profileRef.current));
+      curr = consumePendingFreeShield(curr);
     }
-    engineRef.current?.startGame(hadFreeShield, false, { mode: 'normal' });
+    const consumed = consumeArmedConsumablesForRun(curr, 'normal');
+    setProfile(consumed.profile);
+    engineRef.current?.startGame(hadFreeShield, false, {
+      mode: 'normal',
+      armedConsumables: consumed.active,
+    });
   };
 
   const handleStartDailyChallenge = () => {
@@ -618,7 +654,13 @@ export function App() {
     setPreviewingTrackId(null);
     setActiveModal('none');
     soundRef.current?.unlock();
-    engineRef.current?.startGame(false, false, { mode: 'duel', duelTarget: target });
+    const consumed = consumeArmedConsumablesForRun(profileRef.current, 'duel');
+    setProfile(consumed.profile);
+    engineRef.current?.startGame(false, false, {
+      mode: 'duel',
+      duelTarget: target,
+      armedConsumables: consumed.active,
+    });
   };
 
   const handleReplayTutorial = () => {
@@ -673,21 +715,83 @@ export function App() {
     engineRef.current?.goToStart();
   };
 
-  const handleReviveAccept = () => {
+  const handleReviveWithToken = () => {
     const tokens = profileRef.current.reviveTokens ?? 0;
-    if (tokens > 0) {
-      soundRef.current?.unlock();
-      setProfile(useReviveToken(profileRef.current));
-      engineRef.current?.revivePlayer();
-      handleResumeWithCountdown();
-      return;
-    }
-    if (hud.totalCoins < REVIVE_COST) return;
+    if (tokens <= 0) return;
     soundRef.current?.unlock();
-    const updated = spendReviveCoins(profileRef.current, REVIVE_COST);
+    setProfile(useReviveToken(profileRef.current));
+    engineRef.current?.revivePlayer();
+    handleResumeWithCountdown();
+  };
+
+  const handleReviveWithFish = () => {
+    const res = spendReviveFish(profileRef.current, FISH_REVIVE_COST);
+    if (!res.ok) return;
+    soundRef.current?.unlock();
+    setProfile(res.profile);
+    engineRef.current?.revivePlayer();
+    handleResumeWithCountdown();
+  };
+
+  const handleReviveWithCoins = () => {
+    if (hud.totalCoins < COIN_REVIVE_COST) return;
+    soundRef.current?.unlock();
+    const updated = spendReviveCoins(profileRef.current, COIN_REVIVE_COST);
     setProfile(updated);
     engineRef.current?.revivePlayer();
     handleResumeWithCountdown();
+  };
+
+  const handleToggleArmConsumable = (id: ConsumableId) => {
+    soundRef.current?.unlock();
+    soundRef.current?.playEquip();
+    setProfile(toggleArmedConsumable(profileRef.current, id));
+  };
+
+  const handleBuyConsumable = (id: ConsumableId) => {
+    soundRef.current?.unlock();
+    const res = buyConsumableWithFish(profileRef.current, id);
+    if (res.ok) {
+      soundRef.current?.playBuy();
+      setProfile(res.profile);
+    }
+    return res;
+  };
+
+  const handleBuyReviveToken = () => {
+    soundRef.current?.unlock();
+    const res = buyReviveTokenWithFish(profileRef.current);
+    if (res.ok) {
+      soundRef.current?.playBuy();
+      setProfile(res.profile);
+    }
+    return res;
+  };
+
+  const handleBuyFishExclusive = (id: FishExclusiveId) => {
+    soundRef.current?.unlock();
+    const res = buyFishExclusive(profileRef.current, id);
+    if (res.ok) {
+      soundRef.current?.playBuy();
+      setProfile(res.profile);
+    }
+    return res;
+  };
+
+  const handleOpenPierChest = () => {
+    soundRef.current?.unlock();
+    const res = openPierLootChest(profileRef.current);
+    if (res.ok) {
+      soundRef.current?.playBuy();
+      setProfile(res.profile);
+    }
+    return res;
+  };
+
+  const handleEquipLegendTitle = () => {
+    soundRef.current?.unlock();
+    soundRef.current?.playEquip();
+    setProfile(equipProfileTitle(profileRef.current, FISH_TITLE_LEGEND_LABEL));
   };
 
   const handleOpenChest = () => {
@@ -1010,6 +1114,7 @@ export function App() {
           onGoogleSignIn={handleGoogleSignIn}
           onToggleMute={handleToggleMute}
           onToggleMusicMute={handleToggleMusicMute}
+          onToggleArmConsumable={handleToggleArmConsumable}
         />
       )}
 
@@ -1052,10 +1157,14 @@ export function App() {
         <ReviveModal
           timeLeft={hud.reviveTimeLeft}
           totalCoins={hud.totalCoins}
+          fishBalance={(profile.fishBalance ?? 0) + hud.fishEarned}
           reviveTokens={profile.reviveTokens ?? 0}
-          cost={REVIVE_COST}
+          coinCost={COIN_REVIVE_COST}
+          fishCost={FISH_REVIVE_COST}
           coinDataUrl={assets.coinDataUrl}
-          onRevive={handleReviveAccept}
+          onReviveWithToken={handleReviveWithToken}
+          onReviveWithFish={handleReviveWithFish}
+          onReviveWithCoins={handleReviveWithCoins}
           onDecline={handleReviveDecline}
         />
       )}
@@ -1100,6 +1209,12 @@ export function App() {
           onToggleLyricsTicker={handleToggleLyricsTicker}
           onPreviewTrack={handlePreviewTrack}
           onStopPreview={handleStopPreview}
+          onBuyConsumable={handleBuyConsumable}
+          onToggleArmConsumable={handleToggleArmConsumable}
+          onBuyReviveToken={handleBuyReviveToken}
+          onBuyFishExclusive={handleBuyFishExclusive}
+          onOpenPierChest={handleOpenPierChest}
+          onEquipLegendTitle={handleEquipLegendTitle}
           onClose={() => {
             handleStopPreview();
             setActiveModal('none');

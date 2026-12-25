@@ -1,16 +1,21 @@
-import { PlayerProfile } from '../game/types';
+import { FISH_MARKET_CONSUMABLES } from '../game/shopCatalog';
+import { ConsumableId, PlayerProfile } from '../game/types';
 import { getRankInfo } from '../services/rankService';
 import {
   BagIcon,
+  BoltIcon,
   CalendarIcon,
   ChestIcon,
   CrownIcon,
+  FishIcon,
+  FlameIcon,
   GiftIcon,
   GoogleGIcon,
   MusicOffIcon,
   MusicOnIcon,
   PlayIcon,
   RotatePhoneIcon,
+  ShieldIcon,
   SoundOffIcon,
   SoundOnIcon,
   TargetIcon,
@@ -45,6 +50,7 @@ interface StartScreenProps {
   onGoogleSignIn: () => Promise<void>;
   onToggleMute: () => void;
   onToggleMusicMute: () => void;
+  onToggleArmConsumable?: (id: ConsumableId) => void;
 }
 
 export function StartScreen({
@@ -75,6 +81,7 @@ export function StartScreen({
   onGoogleSignIn,
   onToggleMute,
   onToggleMusicMute,
+  onToggleArmConsumable,
 }: StartScreenProps) {
   const hasRewardReady = pendingChests > 0 || canClaimDaily;
 
@@ -130,7 +137,23 @@ export function StartScreen({
               aria-label={`יתרת מטבעות: ${profile.coinsBalance}`}
             >
               <img src={coinDataUrl} alt="" draggable={false} />
-              <span>{profile.coinsBalance.toLocaleString('he-IL')}</span>
+              <span className="tabular-nums">{profile.coinsBalance.toLocaleString('he-IL')}</span>
+            </button>
+
+            <button
+              type="button"
+              id="start-fish-btn"
+              className="glass-pill fish-wallet-pill"
+              onClick={onOpenShop}
+              aria-label={`יתרת דגים: ${profile.fishBalance ?? 0}`}
+              style={{
+                borderColor: 'rgba(0, 212, 255, 0.42)',
+                color: '#7DD3FC',
+                gap: 5,
+              }}
+            >
+              <FishIcon size={15} color="#00D4FF" />
+              <span className="tabular-nums">{(profile.fishBalance ?? 0).toLocaleString('he-IL')}</span>
             </button>
 
             <button
@@ -249,6 +272,69 @@ export function StartScreen({
 
       {/* Bottom Thumb-Friendly Action Zone leaving live pier & Leroy unobstructed in the center */}
       <div className="start-bottom-zone">
+        {(() => {
+          const ownedBoosts = FISH_MARKET_CONSUMABLES.filter(
+            (b) => (profile.consumables?.[b.id] ?? 0) > 0
+          );
+          if (ownedBoosts.length === 0) return null;
+          return (
+            <div
+              className="start-preruns-strip"
+              id="start-preruns-strip"
+              role="group"
+              aria-label="בוסטים לריצה הבאה"
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'center',
+                gap: 6,
+                marginBottom: 8,
+              }}
+            >
+              {ownedBoosts.map((b) => {
+                const qty = profile.consumables?.[b.id] ?? 0;
+                const armed = Boolean(profile.armedConsumables?.[b.id]);
+                const icon =
+                  b.id === 'boost_start_shield' ? (
+                    <ShieldIcon size={13} color={armed ? '#0B0F17' : b.accentColor} />
+                  ) : b.id === 'boost_x2_start' ? (
+                    <FlameIcon size={13} color={armed ? '#0B0F17' : b.accentColor} />
+                  ) : (
+                    <BoltIcon size={13} color={armed ? '#0B0F17' : b.accentColor} />
+                  );
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    id={`arm-${b.id}`}
+                    className={`prerun-chip ${armed ? 'armed' : ''}`}
+                    onClick={() => onToggleArmConsumable?.(b.id)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '5px 10px',
+                      borderRadius: 999,
+                      border: `1.5px solid ${armed ? b.accentColor : 'rgba(148,163,184,0.32)'}`,
+                      background: armed ? b.accentColor : 'rgba(11, 15, 23, 0.84)',
+                      color: armed ? '#0B0F17' : '#E2E8F0',
+                      fontFamily: 'var(--font-main)',
+                      fontSize: '0.73rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {icon}
+                    <span>{b.shortName}</span>
+                    <span className="tabular-nums" dir="ltr" style={{ opacity: 0.85 }}>
+                      x{qty}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
         <div className="start-cta-row">
           <button
             type="button"

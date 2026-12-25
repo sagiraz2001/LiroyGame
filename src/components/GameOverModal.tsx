@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { SHOP_ITEMS } from '../game/shopCatalog';
 import { COLLECTIBLE_META, COLLECTIBLE_ORDER, CollectibleKind, PlayerProfile, RunStats } from '../game/types';
 import { getClosestMissionHint } from '../services/missionsService';
-import { GoogleGIcon, WhatsAppIcon } from './Icons';
+import { FishIcon, GoogleGIcon, WhatsAppIcon } from './Icons';
 
 interface GameOverModalProps {
   stats: RunStats;
@@ -146,6 +146,28 @@ export function GameOverModal({
                   +{animCoins}
                 </span>
               </div>
+            </div>
+
+            <div
+              className="gameover-fish-pill"
+              id="final-fish"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                margin: '6px auto 4px',
+                padding: '5px 12px',
+                borderRadius: 999,
+                background: 'rgba(0, 212, 255, 0.12)',
+                border: '1px solid rgba(0, 212, 255, 0.35)',
+                color: '#7DD3FC',
+                fontSize: '0.82rem',
+                fontWeight: 800,
+              }}
+            >
+              <FishIcon size={15} color="#00D4FF" />
+              <span className="tabular-nums">+{stats.fishEarned ?? stats.counts.fish} דגים נאספו בריצה</span>
             </div>
 
             {(() => {

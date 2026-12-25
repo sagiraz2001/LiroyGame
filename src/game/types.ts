@@ -22,6 +22,14 @@ export interface GhostSample {
   s: boolean;
 }
 
+export type ConsumableId = 'boost_start_shield' | 'boost_x2_start' | 'boost_headstart_250';
+export type ConsumableInventory = Record<ConsumableId, number>;
+export type ArmedConsumables = Record<ConsumableId, boolean>;
+export type FishExclusiveId =
+  | 'title_fishing_legend'
+  | 'fx_golden_fish_shower'
+  | 'trail_golden_fish_bubbles';
+
 export interface RunStats {
   score: number;
   distance: number;
@@ -30,6 +38,7 @@ export interface RunStats {
   isNewHighScore: boolean;
   coinsEarned: number;
   totalCoins: number;
+  fishEarned?: number;
   maxCombo: number;
   obstaclesSmashed: number;
   obstaclesJumped: number;
@@ -53,6 +62,8 @@ export interface HudSnapshot {
   highScore: number;
   coinsEarned: number;
   totalCoins: number;
+  fishEarned: number;
+  fishDeltaPopup: number;
   speedMetersPerSec: number;
   difficultyPhase: DifficultyPhase;
   comboCount: number;
@@ -73,6 +84,9 @@ export interface HudSnapshot {
   hoverRemainingRatio: number;
   giantBananaRemainingRatio: number;
   magnetRemainingRatio: number;
+  openingX2RemainingRatio: number;
+  headstartActive: boolean;
+  headstartRemainingRatio: number;
   tutorialPrompt: string | null;
   rivalName: string | null;
   rivalRemainingMeters: number | null;
@@ -379,6 +393,10 @@ export interface PlayerProfile {
   highScore: number;
   bestDistance: number;
   coinsBalance: number;
+  fishBalance?: number;
+  consumables?: Partial<ConsumableInventory>;
+  armedConsumables?: Partial<ArmedConsumables>;
+  ownedFishExclusives?: FishExclusiveId[];
   xp?: number;
   equippedTitle?: string | null;
   ownedItems: string[];
@@ -499,6 +517,9 @@ export interface LiroyDebugHandle {
     yWorld?: number
   ) => void;
   setUpgrades?: (upgrades: Partial<Record<import('./shopCatalog').UpgradeId, number>>) => void;
+  spawnTestGoldenFish?: (lane?: Lane, z?: number, yWorld?: number) => void;
+  triggerSeagullSurvival?: () => void;
+  startRunWithConsumables?: (armed: Partial<ArmedConsumables>, mode?: RunMode) => void;
   getCollectiblesSnapshot?: () => Array<{
     kind: RunCollectibleKind;
     lane: number;
@@ -518,12 +539,16 @@ export interface LiroyDebugHandle {
     hasShield: boolean;
     score: number;
     coinsEarned: number;
+    fishEarned: number;
     distance: number;
     worldId: import('./worlds').WorldId;
     shieldBreakCooldownTimer: number;
     turboCooldownTimer: number;
     invulnTimer: number;
     turboTimer: number;
+    openingX2Timer: number;
+    headstartActive: boolean;
+    revivedUsed: boolean;
   };
 }
 

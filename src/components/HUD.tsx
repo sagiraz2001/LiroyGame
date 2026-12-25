@@ -1,5 +1,5 @@
 import { HudSnapshot } from '../game/types';
-import { MusicOffIcon, MusicOnIcon, PauseIcon, SoundOffIcon, SoundOnIcon } from './Icons';
+import { FishIcon, MusicOffIcon, MusicOnIcon, PauseIcon, SoundOffIcon, SoundOnIcon } from './Icons';
 
 interface HUDProps {
   hud: HudSnapshot;
@@ -86,7 +86,15 @@ export function HUD({
     });
   }
 
-  if (hud.feverActive) {
+  if (hud.headstartActive) {
+    activeRings.push({
+      id: 'hud-ring-headstart',
+      ratio: hud.headstartRemainingRatio,
+      color: '#22c55e',
+      emoji: '🚀',
+      label: 'זינוק פתיחה 250מ׳',
+    });
+  } else if (hud.feverActive) {
     activeRings.push({
       id: 'hud-ring-fever',
       ratio: hud.feverRemainingRatio,
@@ -120,6 +128,16 @@ export function HUD({
       color: '#facc15',
       emoji: '🐟',
       label: 'גשם דגים מוזהבים',
+    });
+  }
+
+  if (hud.openingX2RemainingRatio > 0) {
+    activeRings.push({
+      id: 'hud-ring-x2',
+      ratio: hud.openingX2RemainingRatio,
+      color: '#00D4FF',
+      emoji: 'x2',
+      label: 'מכפיל פתיחה x2',
     });
   }
 
@@ -182,18 +200,48 @@ export function HUD({
                 )}
               </div>
 
-              <div
-                className={`hud-coin-pill ${hud.coinDeltaPopup > 0 ? 'pulse' : ''}`}
-                id="hud-coins"
-                aria-label="מטבעות בריצה"
-              >
-                <img src={coinDataUrl} alt="" draggable={false} />
-                <span className="tabular-nums">{hud.coinsEarned}</span>
-                {hud.coinDeltaPopup > 0 && (
-                  <span className="hud-delta-chip coin" id="hud-coin-delta" dir="ltr">
-                    +{hud.coinDeltaPopup}
-                  </span>
-                )}
+              <div className="hud-currency-col" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3, flexShrink: 0 }}>
+                <div
+                  className={`hud-coin-pill ${hud.coinDeltaPopup > 0 ? 'pulse' : ''}`}
+                  id="hud-coins"
+                  aria-label="מטבעות בריצה"
+                >
+                  <img src={coinDataUrl} alt="" draggable={false} />
+                  <span className="tabular-nums">{hud.coinsEarned}</span>
+                  {hud.coinDeltaPopup > 0 && (
+                    <span className="hud-delta-chip coin" id="hud-coin-delta" dir="ltr">
+                      +{hud.coinDeltaPopup}
+                    </span>
+                  )}
+                </div>
+
+                <div
+                  className={`hud-fish-subpill ${hud.fishDeltaPopup > 0 ? 'pulse' : ''}`}
+                  id="hud-fish"
+                  aria-label="דגים בריצה"
+                  style={{
+                    position: 'relative',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '2px 7px',
+                    borderRadius: 999,
+                    background: 'rgba(11, 15, 23, 0.78)',
+                    border: '1px solid rgba(0, 212, 255, 0.35)',
+                    color: '#7DD3FC',
+                    fontSize: '0.68rem',
+                    fontWeight: 800,
+                    lineHeight: 1.1,
+                  }}
+                >
+                  <FishIcon size={11} color="#00D4FF" />
+                  <span className="tabular-nums">{hud.fishEarned}</span>
+                  {hud.fishDeltaPopup > 0 && (
+                    <span className="hud-delta-chip coin" id="hud-fish-delta" dir="ltr" style={{ color: '#00D4FF' }}>
+                      +{hud.fishDeltaPopup}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 

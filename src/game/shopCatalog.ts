@@ -1,5 +1,6 @@
 export type ShopCategory =
   | 'outfit'
+  | 'fish_market'
   | 'trail'
   | 'effect'
   | 'world'
@@ -132,6 +133,9 @@ export interface ShopItem {
   name: string;
   description: string;
   price: number;
+  fishPrice?: number;
+  isFishExclusive?: boolean;
+  rarityTag?: string;
   badgeEmoji: string;
   accentColor: string;
   isDefaultFree?: boolean;
@@ -161,6 +165,7 @@ export const SHOP_CATEGORIES: ReadonlyArray<{
   emoji: string;
 }> = [
   { id: 'outfit', label: 'סגנונות', emoji: '🧥' },
+  { id: 'fish_market', label: 'שוק הדגים', emoji: '🐟' },
   { id: 'trail', label: 'שובלים', emoji: '✨' },
   { id: 'effect', label: 'חגיגות', emoji: '🎉' },
   { id: 'world', label: 'עולמות', emoji: '🌍' },
@@ -321,6 +326,19 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     badgeEmoji: '🍆',
     accentColor: '#FF3B5C',
   },
+  {
+    id: 'trail_golden_fish_bubbles',
+    category: 'trail',
+    slot: 'trail',
+    name: 'בועות ודגי זהב',
+    description: 'שובל אגדי בלעדי לשוק הדגים: בועות ים וניצוצות זהב',
+    price: 0,
+    fishPrice: 45,
+    isFishExclusive: true,
+    rarityTag: 'אגדי',
+    badgeEmoji: '🐟',
+    accentColor: '#00D4FF',
+  },
 
   // Celebratory FX
   {
@@ -351,6 +369,19 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     description: 'חגיגת גרגירי זהב וקפיצת ניצחון על המזח',
     price: 490,
     badgeEmoji: '🎉',
+    accentColor: '#FFB800',
+  },
+  {
+    id: 'fx_golden_fish_shower',
+    category: 'effect',
+    slot: 'effect',
+    name: 'מטר דגי זהב',
+    description: 'חגיגה אפית בלעדית לשוק הדגים עם חלקיקי דגי זהב',
+    price: 0,
+    fishPrice: 35,
+    isFishExclusive: true,
+    rarityTag: 'אפי',
+    badgeEmoji: '🐠',
     accentColor: '#FFB800',
   },
 
@@ -579,3 +610,92 @@ export function getEquippedBadges(equipped: EquippedGear): Array<{ id: string; e
   }
   return badges;
 }
+
+export const MAX_CONSUMABLE_QTY = 9;
+export const FISH_REVIVE_TOKEN_PRICE = 5;
+export const FISH_REVIVE_COST = 5;
+export const COIN_REVIVE_COST = 75;
+export const PIER_CHEST_FISH_COST = 20;
+export const FISH_TITLE_LEGEND_PRICE = 30;
+export const FISH_TITLE_LEGEND_LABEL = 'אגדת החכה';
+
+export interface FishConsumableDef {
+  id: import('./types').ConsumableId;
+  name: string;
+  shortName: string;
+  description: string;
+  priceFish: number;
+  maxQty: number;
+  accentColor: string;
+}
+
+export const FISH_MARKET_CONSUMABLES: readonly FishConsumableDef[] = [
+  {
+    id: 'boost_start_shield',
+    name: 'מגן פתיחה',
+    shortName: 'מגן פתיחה',
+    description: 'מתחיל את הריצה עם מגן חומוס פעיל מרגע הזינוק',
+    priceFish: 6,
+    maxQty: MAX_CONSUMABLE_QTY,
+    accentColor: '#FFB800',
+  },
+  {
+    id: 'boost_x2_start',
+    name: 'מכפיל פתיחה x2',
+    shortName: 'פתיחה x2',
+    description: 'מכפיל x2 לניקוד בלבד ב-20 השניות הראשונות של הריצה',
+    priceFish: 8,
+    maxQty: MAX_CONSUMABLE_QTY,
+    accentColor: '#00D4FF',
+  },
+  {
+    id: 'boost_headstart_250',
+    name: 'זינוק פתיחה 250 מ׳',
+    shortName: 'זינוק 250מ׳',
+    description: 'דהירה מוגנת ל-250 המטרים הראשונים עם נחיתה בטוחה',
+    priceFish: 10,
+    maxQty: MAX_CONSUMABLE_QTY,
+    accentColor: '#22C55E',
+  },
+] as const;
+
+export interface FishExclusiveDef {
+  id: import('./types').FishExclusiveId;
+  name: string;
+  description: string;
+  priceFish: number;
+  rarity: 'אפי' | 'אגדי';
+  kindLabel: string;
+  accentColor: string;
+}
+
+export const FISH_EXCLUSIVES: readonly FishExclusiveDef[] = [
+  {
+    id: 'title_fishing_legend',
+    name: 'תואר פרופיל: "אגדת החכה"',
+    description: 'תואר פרופיל יוקרתי המופיע בפרופיל ובטבלאות השיאים',
+    priceFish: FISH_TITLE_LEGEND_PRICE,
+    rarity: 'אפי',
+    kindLabel: 'תואר פרופיל',
+    accentColor: '#FFB800',
+  },
+  {
+    id: 'fx_golden_fish_shower',
+    name: 'מטר דגי זהב',
+    description: 'חגיגת דגי זהב נוצצים בשבירת שיא, עליית דרגה וניצחונות',
+    priceFish: 35,
+    rarity: 'אפי',
+    kindLabel: 'חגיגה בלעדית',
+    accentColor: '#FFB800',
+  },
+  {
+    id: 'trail_golden_fish_bubbles',
+    name: 'בועות ודגי זהב',
+    description: 'בועות ים שקופות וניצוצות זהב מתחת לסוליות של לירוי',
+    priceFish: 45,
+    rarity: 'אגדי',
+    kindLabel: 'שובל בלעדי',
+    accentColor: '#00D4FF',
+  },
+] as const;
+

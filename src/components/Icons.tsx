@@ -335,3 +335,14 @@ export function FishHookIcon({ size = 20, color }: IconProps = {}) {
     </svg>
   );
 }
+
+export function FishIcon({ size = 18, color }: IconProps = {}) {
+  return (
+    <svg className="ui-icon" width={size} height={size} style={iconStyle(size, color)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6.5 12c2.5-4.5 7.5-6 12-3.5 1.5.9 2.5 2.1 3.5 3.5-1 1.4-2 2.6-3.5 3.5-4.5 2.5-9.5 1-12-3.5z" />
+      <path d="M6.5 12L2 8.5v7L6.5 12z" />
+      <circle cx="16.5" cy="11.2" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
