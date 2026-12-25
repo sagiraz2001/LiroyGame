@@ -14,6 +14,7 @@ import {
   CloudEntity,
   CollectibleEntity,
   FloatingText,
+  Lane,
   ObstacleEntity,
   Particle,
   PlayerState,
@@ -175,6 +176,12 @@ export interface RenderState {
   buoys: SceneryBuoy[];
   isTitleDemo: boolean;
   worldId?: WorldId;
+  hoverboardActive?: boolean;
+  equippedHoverboard?: string;
+  skyPierActive?: boolean;
+  skyPierEndingSoon?: boolean;
+  stormWave?: { lane: Lane; z: number; phase: 'warning' | 'surge'; warningRatio: number } | null;
+  weatherParticles?: Array<{ x: number; y: number; vx: number; vy: number; size: number; kind: 'rain' | 'leaf' }>;
 }
 
 const COLLECTIBLE_GLOW: Record<RunCollectibleKind, string> = {
@@ -187,6 +194,7 @@ const COLLECTIBLE_GLOW: Record<RunCollectibleKind, string> = {
   hover_hummus: 'rgba(34, 197, 94, 0.65)',
   giant_banana: 'rgba(250, 204, 21, 0.75)',
   super_magnet: 'rgba(34, 211, 238, 0.68)',
+  word_letter: 'rgba(0, 212, 255, 0.72)',
 };
 
 export function renderGame(
@@ -195,7 +203,7 @@ export function renderGame(
   state: RenderState
 ): void {
   const { width, height, time, distance, player, turboZoom, speedRatio, feverActive } = state;
-  const cameraLift = Math.min(1, player.y * 0.45);
+  const cameraLift = Math.min(1.6, player.y * 0.45);
   const proj = computeProjection(
     width,
     height,
@@ -237,6 +245,10 @@ export function renderGame(
     lighting,
     beatPulse
   );
+
+  if (state.skyPierActive) {
+    drawSkyPierDeck(ctx, proj, distance, time, Boolean(state.skyPierEndingSoon));
+  }
 
   // 4. Depth-sorted entities + Articulated Leroy at z=0
   type DrawItem = { z: number; draw: () => void };
@@ -288,10 +300,18 @@ export function renderGame(
     });
   }
 
+  if (state.stormWave) {
+    const wave = state.stormWave;
+    drawList.push({
+      z: Math.max(0.1, wave.z),
+      draw: () => drawStormWaveAttack(ctx, proj, wave, time),
+    });
+  }
+
   drawList.push({
     z: 0,
     draw: () => {
-      const ground = project(proj, player.laneX, 0, 0);
+      const ground = project(proj, player.laneX, 0, state.skyPierActive ? 3.2 : 0);
       const foot = project(proj, player.laneX, 0, player.y);
       let drawGroundY = ground.y;
       let drawFootY = foot.y;
@@ -309,6 +329,17 @@ export function renderGame(
           ? Math.min(proj.width * 0.23, proj.height * 0.38)
           : Math.min(proj.width * 0.44, proj.height * 0.26);
         drawScale = Math.max(0.65, baseHeight / 195);
+      }
+
+      if (state.hoverboardActive && !state.isTitleDemo) {
+        drawHoverboardUnderLeroy(
+          ctx,
+          foot.x,
+          drawFootY + 4 * drawScale,
+          drawScale,
+          state.equippedHoverboard ?? 'board_classic',
+          time
+        );
       }
 
       drawAnimatedLeroy(
@@ -367,11 +398,18 @@ export function renderGame(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // 6. Subtle outer-margin speed lines only during boost / peak speed
-  if (player.turboTimer > 0 || feverActive || (!state.isTitleDemo && speedRatio > 0.72)) {
+  // 6. Subtle outer-margin speed lines during boost / sky pier / peak speed
+  if (player.turboTimer > 0 || feverActive || state.skyPierActive || (!state.isTitleDemo && speedRatio > 0.72)) {
     const intensity =
-      player.turboTimer > 0 || feverActive ? 0.85 : Math.min(0.45, (speedRatio - 0.72) * 1.5);
+      player.turboTimer > 0 || feverActive || state.skyPierActive
+        ? 0.85
+        : Math.min(0.45, (speedRatio - 0.72) * 1.5);
     drawSpeedLines(ctx, width, height, time, intensity);
+  }
+
+  // 6b. Subtle dynamic cosmetic weather (capped <= 45 particles, zero shadowBlur)
+  if (state.weatherParticles && state.weatherParticles.length > 0) {
+    drawCosmeticWeather(ctx, state.weatherParticles);
   }
 
   // 7. Particles
@@ -1436,6 +1474,20 @@ function drawCollectible(
     ctx.fillStyle = '#e2e8f0';
     ctx.fillRect(-r - 4.5 * s, 0, 9 * s, r * 0.65);
     ctx.fillRect(r - 4.5 * s, 0, 9 * s, r * 0.65);
+  } else if (c.kind === 'word_letter') {
+    const r = iconSize * 0.48;
+    ctx.fillStyle = '#0B0F17';
+    ctx.strokeStyle = '#00D4FF';
+    ctx.lineWidth = Math.max(2.2, 3.2 * s);
+    ctx.beginPath();
+    ctx.roundRect(-r, -r, r * 2, r * 2, r * 0.35);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FFB800';
+    ctx.font = `900 ${Math.round(r * 1.28)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(c.wordLetter ?? 'ל', 0, 2 * s);
   } else {
     const sprite = c.kind === 'coin' ? assets.coinSprite : assets.items[c.kind];
     if (c.isGolden) {
@@ -1492,8 +1544,20 @@ function drawObstacle(
     ctx.fill();
   }
 
-  if (o.kind === 'ramp') {
+  if (o.kind === 'ramp' || o.kind === 'sky_ramp') {
     drawRampObstacle(ctx, w, OBSTACLE_RAMP_HEIGHT * unitPx, s, time);
+    if (o.kind === 'sky_ramp') {
+      ctx.fillStyle = '#00D4FF';
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = Math.max(2, 3 * s);
+      ctx.beginPath();
+      ctx.moveTo(0, -OBSTACLE_RAMP_HEIGHT * unitPx - 14 * s);
+      ctx.lineTo(-14 * s, -OBSTACLE_RAMP_HEIGHT * unitPx - 2 * s);
+      ctx.lineTo(14 * s, -OBSTACLE_RAMP_HEIGHT * unitPx - 2 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
   } else if (o.kind === 'low') {
     drawLowObstacle(ctx, w, OBSTACLE_LOW_HEIGHT * unitPx, s, o.variant, time);
   } else if (o.kind === 'high') {
@@ -2131,4 +2195,191 @@ function drawSeagullAttack(
   ctx.fill();
   ctx.restore();
 }
+
+function drawSkyPierDeck(
+  ctx: CanvasRenderingContext2D,
+  proj: Projection,
+  distance: number,
+  time: number,
+  endingSoon: boolean
+): void {
+  const skyY = 3.2;
+  const near = project(proj, 0, 0, skyY);
+  const far = project(proj, 0, proj.zMax * 0.9, skyY);
+  const halfNear = near.laneWidth * 1.65;
+  const halfFar = far.laneWidth * 1.65;
+
+  ctx.save();
+  if (endingSoon && Math.sin(time * 18) > 0) {
+    ctx.globalAlpha = 0.55;
+  } else {
+    ctx.globalAlpha = 0.86;
+  }
+  const grad = ctx.createLinearGradient(0, far.y, 0, near.y);
+  grad.addColorStop(0, 'rgba(255, 184, 0, 0.32)');
+  grad.addColorStop(1, 'rgba(253, 224, 71, 0.72)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(far.x - halfFar, far.y);
+  ctx.lineTo(far.x + halfFar, far.y);
+  ctx.lineTo(near.x + halfNear, near.y);
+  ctx.lineTo(near.x - halfNear, near.y);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = '#00D4FF';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // Subtle plank lines & lane dividers
+  const step = 4;
+  const offset = distance % step;
+  ctx.strokeStyle = 'rgba(11, 15, 23, 0.25)';
+  ctx.lineWidth = 1.5;
+  for (let z = step - offset; z < proj.zMax * 0.85; z += step) {
+    const p = project(proj, 0, z, skyY);
+    const hw = p.laneWidth * 1.65;
+    ctx.beginPath();
+    ctx.moveTo(p.x - hw, p.y);
+    ctx.lineTo(p.x + hw, p.y);
+    ctx.stroke();
+  }
+  for (const div of [-0.5, 0.5]) {
+    const pN = project(proj, div, 0, skyY);
+    const pF = project(proj, div, proj.zMax * 0.9, skyY);
+    ctx.beginPath();
+    ctx.moveTo(pN.x, pN.y);
+    ctx.lineTo(pF.x, pF.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawStormWaveAttack(
+  ctx: CanvasRenderingContext2D,
+  proj: Projection,
+  wave: { lane: Lane; z: number; phase: 'warning' | 'surge'; warningRatio: number },
+  time: number
+): void {
+  const near = project(proj, wave.lane, 0, 0);
+  const far = project(proj, wave.lane, 64, 0);
+
+  ctx.save();
+  // Pulsing Aqua/Coral foam warning strip on targeted lane
+  const pulse = 0.22 + Math.abs(Math.sin(time * 12)) * 0.25;
+  ctx.fillStyle =
+    wave.phase === 'warning'
+      ? `rgba(0, 212, 255, ${pulse.toFixed(2)})`
+      : 'rgba(255, 59, 92, 0.24)';
+  ctx.beginPath();
+  ctx.moveTo(far.x - far.laneWidth * 0.44, far.y);
+  ctx.lineTo(far.x + far.laneWidth * 0.44, far.y);
+  ctx.lineTo(near.x + near.laneWidth * 0.44, near.y);
+  ctx.lineTo(near.x - near.laneWidth * 0.44, near.y);
+  ctx.closePath();
+  ctx.fill();
+
+  const targetZ = wave.phase === 'warning' ? 56 : wave.z;
+  const pt = project(proj, wave.lane, targetZ, 0);
+  const s = pt.scale * proj.viewportScale;
+  const w = pt.laneWidth * 0.88;
+  const crestH = (wave.phase === 'warning' ? 28 : 64) * s;
+
+  ctx.translate(pt.x, pt.y);
+  const grad = ctx.createLinearGradient(0, -crestH, 0, 0);
+  grad.addColorStop(0, '#E0F2FE');
+  grad.addColorStop(0.35, '#00D4FF');
+  grad.addColorStop(1, '#0369A1');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.52, 4 * s);
+  ctx.quadraticCurveTo(-w * 0.42, -crestH * 0.95, 0, -crestH);
+  ctx.quadraticCurveTo(w * 0.42, -crestH * 0.95, w * 0.52, 4 * s);
+  ctx.closePath();
+  ctx.fill();
+
+  // White foam crest curls
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(2, 3.5 * s);
+  ctx.beginPath();
+  ctx.arc(0, -crestH * 0.72, w * 0.24, Math.PI, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawHoverboardUnderLeroy(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  boardId: string,
+  time: number
+): void {
+  let primary = '#F59E0B';
+  let accent = '#FEF3C7';
+  if (boardId === 'board_cyber') {
+    primary = '#00D4FF';
+    accent = '#BAE6FD';
+  } else if (boardId === 'board_eggplant') {
+    primary = '#A855F7';
+    accent = '#F472B6';
+  } else if (boardId === 'board_royal') {
+    primary = '#FFB800';
+    accent = '#FEF08A';
+  }
+  const bob = Math.sin(time * 10) * 2.5 * scale;
+  const bw = 74 * scale;
+  const bh = 16 * scale;
+
+  ctx.save();
+  ctx.translate(x, y + bob);
+  // Subtle thruster glow
+  ctx.fillStyle = primary;
+  ctx.globalAlpha = 0.28;
+  ctx.beginPath();
+  ctx.ellipse(0, 6 * scale, bw * 0.62, bh * 0.65, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = primary;
+  ctx.strokeStyle = '#0B0F17';
+  ctx.lineWidth = Math.max(1.8, 2.5 * scale);
+  ctx.beginPath();
+  ctx.roundRect(-bw / 2, -bh / 2, bw, bh, bh / 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.roundRect(-bw * 0.34, -bh * 0.22, bw * 0.68, bh * 0.44, bh * 0.22);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawCosmeticWeather(
+  ctx: CanvasRenderingContext2D,
+  particles: Array<{ x: number; y: number; vx: number; vy: number; size: number; kind: 'rain' | 'leaf' }>
+): void {
+  if (particles.length === 0) return;
+  ctx.save();
+  ctx.globalAlpha = 0.24;
+  for (let i = 0; i < particles.length && i < 45; i++) {
+    const p = particles[i];
+    if (p.kind === 'rain') {
+      ctx.strokeStyle = '#BAE6FD';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x + p.vx * 0.025, p.y + p.size * 3.2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = i % 2 === 0 ? '#FEF08A' : '#34D399';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, p.size * 1.4, p.size * 0.7, p.x * 0.02, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
 

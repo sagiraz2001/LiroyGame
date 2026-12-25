@@ -54,6 +54,27 @@ export interface RunStats {
   counts: Record<CollectibleKind, number>;
 }
 
+export type HoverboardId =
+  | 'board_classic'
+  | 'board_cyber'
+  | 'board_eggplant'
+  | 'board_royal';
+
+export interface WordHuntState {
+  dateKey: string;
+  word: string;
+  collectedSlots: boolean[];
+  completedToday: boolean;
+  streakDays: number;
+  lastCompletedDate?: string;
+}
+
+export interface WordHuntPopup {
+  word: string;
+  collectedSlots: boolean[];
+  justCollectedIndex: number;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   mode: RunMode;
@@ -81,7 +102,16 @@ export interface HudSnapshot {
   goldenRushRemainingRatio: number;
   seagullActive: boolean;
   seagullWarningLane: Lane | null;
+  stormWaveActive: boolean;
+  stormWaveWarningLane: Lane | null;
   hoverRemainingRatio: number;
+  hoverboardActive: boolean;
+  hoverboardRemainingRatio: number;
+  hoverboardCount: number;
+  hoverboardCooldownRatio: number;
+  skyPierActive: boolean;
+  skyPierRemainingRatio: number;
+  wordHuntPopup: WordHuntPopup | null;
   giantBananaRemainingRatio: number;
   magnetRemainingRatio: number;
   openingX2RemainingRatio: number;
@@ -115,7 +145,8 @@ export type RunCollectibleKind =
   | 'coin'
   | 'hover_hummus'
   | 'giant_banana'
-  | 'super_magnet';
+  | 'super_magnet'
+  | 'word_letter';
 
 export const COLLECTIBLE_ORDER: readonly CollectibleKind[] = [
   'hummus',
@@ -125,7 +156,7 @@ export const COLLECTIBLE_ORDER: readonly CollectibleKind[] = [
   'fish',
 ] as const;
 
-export type ObstacleKind = 'low' | 'high' | 'full' | 'ramp';
+export type ObstacleKind = 'low' | 'high' | 'full' | 'ramp' | 'sky_ramp';
 
 export type ObstacleVariant = 0 | 1 | 2;
 
@@ -197,6 +228,8 @@ export interface CollectibleEntity {
   magnetized: boolean;
   magnetTime?: number;
   magnetTrail?: Array<{ laneX: number; z: number; yWorld: number }>;
+  wordLetter?: string;
+  wordSlotIdx?: number;
 }
 
 export interface Particle {
@@ -397,6 +430,11 @@ export interface PlayerProfile {
   consumables?: Partial<ConsumableInventory>;
   armedConsumables?: Partial<ArmedConsumables>;
   ownedFishExclusives?: FishExclusiveId[];
+  hoverboards?: number;
+  ownedHoverboards?: HoverboardId[];
+  equippedHoverboard?: HoverboardId;
+  wordHuntState?: WordHuntState;
+  shuffleLoadout?: boolean;
   xp?: number;
   equippedTitle?: string | null;
   ownedItems: string[];
@@ -520,6 +558,21 @@ export interface LiroyDebugHandle {
   spawnTestGoldenFish?: (lane?: Lane, z?: number, yWorld?: number) => void;
   triggerSeagullSurvival?: () => void;
   startRunWithConsumables?: (armed: Partial<ArmedConsumables>, mode?: RunMode) => void;
+  activateHoverboard?: () => boolean;
+  triggerSkyPier?: () => void;
+  triggerStormWave?: () => void;
+  spawnTestWordLetter?: (lane?: Lane, z?: number) => void;
+  triggerHitStop?: () => void;
+  getHoverboardState?: () => {
+    active: boolean;
+    remaining: number;
+    cooldown: number;
+    usesInRun: number;
+    count: number;
+  };
+  getWordHuntState?: () => WordHuntState;
+  getAudioPitchStep?: () => number;
+  getWeatherCount?: () => number;
   getCollectiblesSnapshot?: () => Array<{
     kind: RunCollectibleKind;
     lane: number;
@@ -528,6 +581,8 @@ export interface LiroyDebugHandle {
     yWorld: number;
     magnetized: boolean;
     collected: boolean;
+    wordLetter?: string;
+    wordSlotIdx?: number;
   }>;
   getPhysicsSnapshot?: () => {
     phase: GamePhase;
@@ -549,6 +604,9 @@ export interface LiroyDebugHandle {
     openingX2Timer: number;
     headstartActive: boolean;
     revivedUsed: boolean;
+    hoverboardActive: boolean;
+    skyPierActive: boolean;
+    stormWaveActive: boolean;
   };
 }
 

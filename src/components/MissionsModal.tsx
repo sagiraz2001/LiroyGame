@@ -14,6 +14,8 @@ import {
   ensureCurrentWeeklyMissions,
   ensureTodayMissions,
 } from '../services/missionsService';
+import { ensureTodayWordHunt } from '../services/profileService';
+import { getWordHuntStreakReward } from '../game/shopCatalog';
 import { getTimeUntilWeeklyReset } from '../services/rankService';
 import { CheckIcon, CrownIcon, FlameIcon, SparkleIcon, TargetIcon, TrophyIcon } from './Icons';
 
@@ -154,9 +156,38 @@ export function MissionsModal({
           </button>
         </div>
 
-        {tab === 'daily' && (
-          <div className="missions-list">
-            {sortedDaily.map((m) => {
+        {tab === 'daily' && (() => {
+          const wordHunt = ensureTodayWordHunt(profile.wordHuntState);
+          const nextReward = getWordHuntStreakReward(wordHunt.completedToday ? wordHunt.streakDays : wordHunt.streakDays + 1);
+          const letters = Array.from(wordHunt.word);
+          return (
+            <div className="missions-list">
+              <div className={`mission-card ${wordHunt.completedToday ? 'claimed' : 'in-progress'}`} id="missions-word-hunt-card">
+                <div className={`mission-icon-badge ${wordHunt.completedToday ? 'gold' : ''}`}>מילת היום</div>
+                <div className="mission-body">
+                  <div className="mission-title">
+                    ציד המילה היומית {wordHunt.streakDays > 0 ? `· רצף ${wordHunt.streakDays} ימים` : ''}
+                  </div>
+                  <div className="word-hunt-slots-row" dir="rtl">
+                    {letters.map((ch, idx) => {
+                      const got = Boolean(wordHunt.collectedSlots[idx]);
+                      return (
+                        <span key={idx} className={`word-hunt-slot-chip ${got ? 'collected' : ''}`}>
+                          {ch}
+                        </span>
+                      );
+                    })}
+                  </div>
+                  <div className="mission-meta-row">
+                    <span>
+                      {wordHunt.completedToday
+                        ? 'הושלם היום!'
+                        : `פרס: +${nextReward.coins} מטבעות${nextReward.fish > 0 ? ` +${nextReward.fish} דגים` : ''}`}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              {sortedDaily.map((m) => {
               const pct = Math.min(100, Math.round((m.progress / m.target) * 100));
               const done = m.progress >= m.target;
               const isReady = done && !m.claimed;
@@ -216,7 +247,8 @@ export function MissionsModal({
               );
             })}
           </div>
-        )}
+          );
+        })()}
 
         {tab === 'weekly' && (
           <div className="missions-list">

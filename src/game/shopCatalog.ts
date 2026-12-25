@@ -699,3 +699,100 @@ export const FISH_EXCLUSIVES: readonly FishExclusiveDef[] = [
   },
 ] as const;
 
+export const DEFAULT_HOVERBOARD_ID: import('./types').HoverboardId = 'board_classic';
+export const MAX_HOVERBOARDS = 9;
+export const STARTER_HOVERBOARDS = 2;
+export const HOVERBOARD_CHARGE_COINS = 60;
+export const HOVERBOARD_CHARGE_FISH = 4;
+
+export interface HoverboardDef {
+  id: import('./types').HoverboardId;
+  name: string;
+  description: string;
+  priceCoins?: number;
+  priceFish?: number;
+  isDefaultFree?: boolean;
+  rarity: 'רגיל' | 'נדיר' | 'אפי' | 'אגדי';
+  primaryColor: string;
+  accentColor: string;
+}
+
+export const HOVERBOARD_DEFS: readonly HoverboardDef[] = [
+  {
+    id: 'board_classic',
+    name: 'מגש החומוס הקלאסי',
+    description: 'מגש נירוסטה עם פס זהב שמרחף מעל קרשי המזח',
+    isDefaultFree: true,
+    rarity: 'רגיל',
+    primaryColor: '#F59E0B',
+    accentColor: '#FEF3C7',
+  },
+  {
+    id: 'board_cyber',
+    name: 'גלשן סייבר אקווה',
+    description: 'גלשן ננו-טק עם פסי ניאון אקווה ובוסט טורבו חלק',
+    priceCoins: 350,
+    rarity: 'נדיר',
+    primaryColor: '#00D4FF',
+    accentColor: '#BAE6FD',
+  },
+  {
+    id: 'board_eggplant',
+    name: 'חציל מעופף',
+    description: 'בלעדי לשוק הדגים! חציל סגול מרחף עם הילת אש',
+    priceFish: 25,
+    rarity: 'אפי',
+    primaryColor: '#A855F7',
+    accentColor: '#F472B6',
+  },
+  {
+    id: 'board_royal',
+    name: 'גלשן זהב מלכותי',
+    description: 'גלשן המלך המצופה זהב טהור וניצוצות יוקרה',
+    priceCoins: 950,
+    rarity: 'אגדי',
+    primaryColor: '#FFB800',
+    accentColor: '#FEF08A',
+  },
+] as const;
+
+export function isHoverboardId(id: string): id is import('./types').HoverboardId {
+  return (
+    id === 'board_classic' ||
+    id === 'board_cyber' ||
+    id === 'board_eggplant' ||
+    id === 'board_royal'
+  );
+}
+
+export const DAILY_WORD_POOL: readonly string[] = [
+  'חומוס',
+  'לירוי',
+  'בננה',
+  'חציל',
+  'שחף',
+  'דייג',
+  'מזח',
+] as const;
+
+export function getDailyWordForDate(dateKey: string): string {
+  let hash = 0;
+  for (let i = 0; i < dateKey.length; i++) {
+    hash = (hash * 31 + dateKey.charCodeAt(i)) >>> 0;
+  }
+  return DAILY_WORD_POOL[hash % DAILY_WORD_POOL.length];
+}
+
+export function getWordHuntStreakReward(streakDay: number): {
+  coins: number;
+  fish: number;
+  bonusToken: boolean;
+} {
+  if (streakDay >= 5) return { coins: 220, fish: 8, bonusToken: true };
+  if (streakDay === 4) return { coins: 175, fish: 6, bonusToken: false };
+  if (streakDay === 3) return { coins: 140, fish: 5, bonusToken: false };
+  if (streakDay === 2) return { coins: 110, fish: 4, bonusToken: false };
+  return { coins: 80, fish: 3, bonusToken: false };
+}
+
+

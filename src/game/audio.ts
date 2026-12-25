@@ -221,6 +221,37 @@ export class SoundEngine {
   private silentWavPlayed = false;
   private peakHold = 0;
   private peakHoldUntil = 0;
+  private pickupPitchStep = 0;
+  private lastPickupPerfMs = 0;
+
+  private static readonly PICKUP_SEMITONES = [0, 2, 4, 5, 7, 9, 11, 12];
+
+  public resetPickupPitch(): void {
+    this.pickupPitchStep = 0;
+    this.lastPickupPerfMs = 0;
+  }
+
+  public getPickupPitchStep(): number {
+    if (this.lastPickupPerfMs > 0 && performance.now() - this.lastPickupPerfMs > 1200) {
+      return 0;
+    }
+    return SoundEngine.PICKUP_SEMITONES[this.pickupPitchStep] ?? 12;
+  }
+
+  private nextPickupPitchRatio(): number {
+    const now = performance.now();
+    if (this.lastPickupPerfMs > 0 && now - this.lastPickupPerfMs <= 1150) {
+      this.pickupPitchStep = Math.min(
+        SoundEngine.PICKUP_SEMITONES.length - 1,
+        this.pickupPitchStep + 1
+      );
+    } else {
+      this.pickupPitchStep = 0;
+    }
+    this.lastPickupPerfMs = now;
+    const semis = SoundEngine.PICKUP_SEMITONES[this.pickupPitchStep] ?? 12;
+    return Math.pow(2, semis / 12);
+  }
 
   private activeTrackId: MusicTrackId = DEFAULT_TRACK_ID;
   private ownedTracks: MusicTrackId[] = [DEFAULT_TRACK_ID];
@@ -1054,13 +1085,13 @@ export class SoundEngine {
     this.tone(ctx, 'sine', 340, 140, t, 0.14, 0.2, bus);
   }
 
-  public playBanana(combo: number): void {
+  public playBanana(_combo: number): void {
     const ctx = this.getReadyContext();
     if (!ctx) return;
     const t = ctx.currentTime;
     const bus = this.getSfxBus(ctx);
-    const step = Math.min(combo, 12);
-    const base = 523.25 * Math.pow(1.045, step);
+    const ratio = this.nextPickupPitchRatio();
+    const base = 523.25 * ratio;
     this.tone(ctx, 'sine', base, base * 1.02, t, 0.09, 0.34, bus);
     this.tone(ctx, 'triangle', base * 1.25, base * 1.3, t + 0.045, 0.11, 0.26, bus);
   }
@@ -1079,10 +1110,11 @@ export class SoundEngine {
     if (!ctx) return;
     const t = ctx.currentTime;
     const bus = this.getSfxBus(ctx);
+    const ratio = this.nextPickupPitchRatio();
     this.noise(ctx, t, 0.24, 'bandpass', 900, 2900, 0.28, 1.2, bus);
-    this.tone(ctx, 'sine', 587.33, 610, t + 0.02, 0.1, 0.34, bus);
-    this.tone(ctx, 'sine', 783.99, 820, t + 0.09, 0.12, 0.34, bus);
-    this.tone(ctx, 'triangle', 1046.5, 1120, t + 0.16, 0.22, 0.3, bus);
+    this.tone(ctx, 'sine', 587.33 * ratio, 610 * ratio, t + 0.02, 0.1, 0.34, bus);
+    this.tone(ctx, 'sine', 783.99 * ratio, 820 * ratio, t + 0.09, 0.12, 0.34, bus);
+    this.tone(ctx, 'triangle', 1046.5 * ratio, 1120 * ratio, t + 0.16, 0.22, 0.3, bus);
   }
 
   public playHummus(): void {
@@ -1180,8 +1212,9 @@ export class SoundEngine {
     if (!ctx) return;
     const t = ctx.currentTime;
     const bus = this.getSfxBus(ctx);
-    this.tone(ctx, 'sine', 987.77, 1020, t, 0.06, 0.28, bus);
-    this.tone(ctx, 'sine', 1318.5, 1360, t + 0.045, 0.11, 0.3, bus);
+    const ratio = this.nextPickupPitchRatio();
+    this.tone(ctx, 'sine', 987.77 * ratio, 1020 * ratio, t, 0.06, 0.28, bus);
+    this.tone(ctx, 'sine', 1318.5 * ratio, 1360 * ratio, t + 0.045, 0.11, 0.3, bus);
   }
 
   public playBuy(): void {

@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react';
+import { GameAssets } from '../game/assets';
 import { SHOP_ITEMS } from '../game/shopCatalog';
 import { COLLECTIBLE_META, COLLECTIBLE_ORDER, CollectibleKind, PlayerProfile, RunStats } from '../game/types';
 import { getClosestMissionHint } from '../services/missionsService';
-import { FishIcon, GoogleGIcon, WhatsAppIcon } from './Icons';
+import { buildDuelWhatsAppHref } from '../utils/duelLink';
+import { generateRecordCardPng, shareOrDownloadRecordCard } from '../utils/recordCard';
+import { ChartIcon, FishIcon, GoogleGIcon, WhatsAppIcon } from './Icons';
 
 interface GameOverModalProps {
   stats: RunStats;
   profile: PlayerProfile;
+  assets?: GameAssets;
   itemDataUrls: Record<CollectibleKind, string>;
   onReplay: () => void;
   onOpenShop: () => void;
@@ -29,6 +33,7 @@ const CONFETTI_PIECES = Array.from({ length: 28 }, (_, i) => ({
 export function GameOverModal({
   stats,
   profile,
+  assets,
   itemDataUrls,
   onReplay,
   onOpenShop,
@@ -40,6 +45,8 @@ export function GameOverModal({
   const [animScore, setAnimScore] = useState(0);
   const [animDist, setAnimDist] = useState(0);
   const [animCoins, setAnimCoins] = useState(0);
+  const [cardBusy, setCardBusy] = useState(false);
+  const [cardPreviewUrl, setCardPreviewUrl] = useState<string | null>(null);
 
   useEffect(() => {
     const start = performance.now();
@@ -76,7 +83,6 @@ export function GameOverModal({
   const coinsNeeded = nextLocked ? Math.max(0, nextLocked.price - profile.coinsBalance) : 0;
 
   const shareText = `🏆 עשיתי ${stats.score.toLocaleString('he-IL')} נקודות (${stats.distance} מ׳) ב-"לירוי ראן: מרוץ החומוס והדגים"! חושבים שתצליחו לעבור אותי? בואו לרוץ:\nhttps://liroygame.razzsagi2001.workers.dev`;
-  const whatsappHref = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="סיום משחק">
@@ -232,13 +238,41 @@ export function GameOverModal({
             <a
               id="whatsapp-share-btn"
               className="btn-whatsapp"
-              href={whatsappHref}
+              href={buildDuelWhatsAppHref(profile.username, stats.score, stats.distance)}
               target="_blank"
               rel="noopener noreferrer"
             >
               <WhatsAppIcon />
-              <span>אתגר בוואטסאפ</span>
+              <span>אתגר חבר בוואטסאפ</span>
             </a>
+
+            {assets && (
+              <button
+                type="button"
+                id="share-record-card-btn"
+                className="btn-secondary"
+                disabled={cardBusy}
+                onClick={async () => {
+                  setCardBusy(true);
+                  try {
+                    const { blob, dataUrl } = await generateRecordCardPng({
+                      assets,
+                      profile,
+                      stats,
+                    });
+                    const res = await shareOrDownloadRecordCard(blob, dataUrl, shareText);
+                    if (res === 'downloaded') {
+                      setCardPreviewUrl(dataUrl);
+                    }
+                  } finally {
+                    setCardBusy(false);
+                  }
+                }}
+              >
+                <ChartIcon size={17} color="#00D4FF" />
+                <span>{cardBusy ? 'מייצר כרטיס...' : 'שתף כרטיס שיא'}</span>
+              </button>
+            )}
 
             <div className="start-dock">
               <button type="button" id="gameover-shop-btn" className="btn-dock accent-gold" onClick={onOpenShop}>
@@ -270,6 +304,44 @@ export function GameOverModal({
           </div>
         </div>
       </div>
+
+      {cardPreviewUrl && (
+        <div
+          className="modal-backdrop"
+          id="record-card-preview-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="כרטיס שיא לשיתוף"
+          onClick={() => setCardPreviewUrl(null)}
+          style={{ zIndex: 60 }}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 340, textAlign: 'center' }}>
+            <h3 className="modal-title" style={{ justifyContent: 'center', marginBottom: 8 }}>
+              כרטיס השיא שלך נשמר!
+            </h3>
+            <img
+              src={cardPreviewUrl}
+              alt="כרטיס שיא לירוי ראן"
+              id="record-card-preview-img"
+              style={{ width: '100%', borderRadius: 14, border: '1.5px solid #FFB800', marginBottom: 10 }}
+            />
+            <div className="modal-actions">
+              <a
+                className="btn-whatsapp"
+                href={buildDuelWhatsAppHref(profile.username, stats.score, stats.distance)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <WhatsAppIcon />
+                <span>שלח אתגר בוואטסאפ</span>
+              </a>
+              <button type="button" className="btn-secondary" onClick={() => setCardPreviewUrl(null)}>
+                סגור
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

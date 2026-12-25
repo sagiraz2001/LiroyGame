@@ -15,7 +15,14 @@ import {
 } from './physicsConstants';
 import { computeProjection, project, renderGame } from './renderer';
 import { DEFAULT_WORLD_ID, WorldId } from './worlds';
-import { DEFAULT_TRACK_ID, EquippedGear, MusicTrackId, UpgradeLevels } from './shopCatalog';
+import {
+  DEFAULT_HOVERBOARD_ID,
+  DEFAULT_TRACK_ID,
+  EquippedGear,
+  getDailyWordForDate,
+  MusicTrackId,
+  UpgradeLevels,
+} from './shopCatalog';
 import {
   BASE_START_SPEED,
   computeBaseSpeed,
@@ -35,6 +42,7 @@ import {
   FloatingText,
   GamePhase,
   GhostSample,
+  HoverboardId,
   HudSnapshot,
   InputAction,
   Lane,
@@ -46,6 +54,8 @@ import {
   RunStats,
   SceneryBuoy,
   SeagullEntity,
+  WordHuntPopup,
+  WordHuntState,
 } from './types';
 
 const GHOST_TRACE_KEY = 'liroy_ghost_trace_v1';
@@ -64,6 +74,10 @@ const GIANT_BANANA_DURATION = 4.0;
 const MAGNET_DURATION = 6.0;
 const OPENING_X2_DURATION = 20.0;
 const HEADSTART_TARGET_DIST = 250;
+const HOVERBOARD_DURATION = 15.0;
+const HOVERBOARD_COOLDOWN = 20.0;
+const HOVERBOARD_MAX_USES_PER_RUN = 2;
+const SKY_PIER_DURATION = 8.0;
 
 const GLOBAL_BOOST_COOLDOWN_TIME = 21.0;
 const GLOBAL_BOOST_COOLDOWN_DIST = 290;
@@ -137,6 +151,8 @@ export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onRunComplete?: (stats: RunStats) => void;
   onDebugAddCoins?: (amount: number) => void;
+  onHoverboardConsumed?: () => void;
+  onWordHuntLetterCollected?: (slotIndex: number) => void;
 }
 
 export class GameEngine {
@@ -223,6 +239,48 @@ export class GameEngine {
   private killedBy: DeathHazardKind | undefined = undefined;
   private shieldBreakCooldownTimer = 0;
   private turboCooldownTimer = 0;
+
+  // Hoverboard state
+  private hoverboardTimer = 0;
+  private hoverboardCooldown = 0;
+  private hoverboardUsesInRun = 0;
+  private hoverboardCount = 2;
+  private equippedHoverboard: HoverboardId = DEFAULT_HOVERBOARD_ID;
+
+  // Sky Pier Detour state
+  private skyPierTimer = 0;
+  private nextSkyRampDist = 780;
+  private skyPierSpawnTimer = 0;
+  private skyPierItemsSpawned = 0;
+  private skyPierFishSpawned = 0;
+
+  // 2,000m Storm Wave state
+  private nextStormWaveDist = 2000;
+  private stormWaveTimer = 0;
+  private stormWavePhase: 'idle' | 'warning' | 'surge' = 'idle';
+  private stormWaveSubTimer = 0;
+  private stormWaveLane: Lane = 0;
+  private stormWaveZ = 56;
+  private stormWaveSurgesLeft = 0;
+  private stormWaveHitInEvent = false;
+
+  // Daily Word Hunt state
+  private wordHuntWord = getDailyWordForDate(getTodaySeedKey());
+  private wordHuntSlots: boolean[] = Array.from({ length: this.wordHuntWord.length }, () => false);
+  private nextWordLetterDist = 190;
+  private wordHuntPopup: WordHuntPopup | null = null;
+  private wordHuntPopupTimer = 0;
+
+  // Dynamic Cosmetic Weather (capped <= 45 particles)
+  private weatherParticles: Array<{
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    size: number;
+    kind: 'rain' | 'leaf';
+  }> = [];
+  private weatherKind: 'rain' | 'leaf' = 'rain';
 
   // 1,000m Seagull Attack state
   private nextSeagullDist = SEAGULL_EVENT_STEP;
@@ -329,6 +387,9 @@ export class GameEngine {
     recordGateLabel?: string;
     rivalName?: string | null;
     rivalDistance?: number;
+    hoverboards?: number;
+    equippedHoverboard?: HoverboardId;
+    wordHuntState?: WordHuntState;
   }): void {
     this.highScore = Math.max(0, data.highScore);
     this.bestDistance = Math.max(0, data.bestDistance);
@@ -336,6 +397,18 @@ export class GameEngine {
     this.equippedGear = { ...data.equipped };
     if (data.upgrades) {
       this.upgrades = { ...data.upgrades };
+    }
+    if (typeof data.hoverboards === 'number') {
+      this.hoverboardCount = Math.max(0, data.hoverboards);
+    }
+    if (data.equippedHoverboard) {
+      this.equippedHoverboard = data.equippedHoverboard;
+    }
+    if (data.wordHuntState) {
+      this.wordHuntWord = data.wordHuntState.word;
+      if (this.phase === 'start') {
+        this.wordHuntSlots = [...data.wordHuntState.collectedSlots];
+      }
     }
     if (data.ownedTracks) {
       this.sound.setOwnedTracks(data.ownedTracks);
@@ -659,6 +732,29 @@ export class GameEngine {
       this.showEventBanner('⚡ מכפיל פתיחה x2!');
     }
 
+    // Reset Pillar 1 & 2 run state
+    this.hoverboardTimer = 0;
+    this.hoverboardCooldown = 0;
+    this.hoverboardUsesInRun = 0;
+    this.skyPierTimer = 0;
+    this.nextSkyRampDist = 780 + Math.floor(Math.random() * 140);
+    this.skyPierSpawnTimer = 0;
+    this.skyPierItemsSpawned = 0;
+    this.skyPierFishSpawned = 0;
+    this.nextStormWaveDist = 2000;
+    this.stormWaveTimer = 0;
+    this.stormWavePhase = 'idle';
+    this.stormWaveSubTimer = 0;
+    this.stormWaveSurgesLeft = 0;
+    this.stormWaveHitInEvent = false;
+    this.nextWordLetterDist = 190;
+    this.wordHuntPopup = null;
+    this.wordHuntPopupTimer = 0;
+    this.weatherParticles = [];
+    this.weatherKind =
+      this.equippedWorld === 'tropical' || this.equippedWorld === 'cyber' ? 'leaf' : 'rain';
+    this.sound.resetPickupPitch?.();
+
     this.phase = 'playing';
     this.sound.setTempoScale(1.0);
     this.sound.startMusic();
@@ -666,8 +762,100 @@ export class GameEngine {
     this.emitHud(true);
   }
 
+  public activateHoverboard(): boolean {
+    if (this.phase !== 'playing') return false;
+    if (this.mode === 'daily_challenge') return false;
+    if (
+      this.hoverboardCount <= 0 ||
+      this.hoverboardTimer > 0 ||
+      this.hoverboardCooldown > 0 ||
+      this.hoverboardUsesInRun >= HOVERBOARD_MAX_USES_PER_RUN ||
+      this.headstartActive ||
+      this.skyPierTimer > 0 ||
+      this.feverTimer > 0 ||
+      this.tutorialStep !== null
+    ) {
+      return false;
+    }
+    this.hoverboardCount--;
+    this.hoverboardUsesInRun++;
+    this.hoverboardTimer = HOVERBOARD_DURATION;
+    this.callbacks.onHoverboardConsumed?.();
+    this.sound.playHummus();
+    this.showEventBanner('🛹 גלשן מרחף! 15ש׳');
+    this.emitHud(true);
+    return true;
+  }
+
+  private tryConsumeHoverboardBlast(): boolean {
+    if (this.hoverboardTimer <= 0) return false;
+    this.hoverboardTimer = 0;
+    this.hoverboardCooldown = HOVERBOARD_COOLDOWN;
+    this.player.invulnTimer = 1.4;
+    this.hitStopTimer = 0.042;
+    this.shakeMagnitude = Math.max(this.shakeMagnitude, 5);
+    const proj = this.getProjection(0);
+    for (const o of this.obstacles) {
+      if (o.kind !== 'ramp' && o.kind !== 'sky_ramp' && !o.smashed && o.z >= -2 && o.z <= 22) {
+        o.smashed = true;
+        o.smashTime = 0;
+        o.smashVx = (o.lane <= this.player.laneX ? -1 : 1) * 240;
+        o.smashVy = -260;
+        o.smashRot = 6;
+        const pos = project(proj, o.lane, Math.max(0, o.z), 0.35);
+        this.spawnBurst(pos.x, pos.y, 7, ['#00D4FF', '#FFB800', '#FFFFFF'], 'star');
+      }
+    }
+    this.sound.playShieldBreak();
+    this.triggerHaptic([35, 20, 25]);
+    const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.7);
+    this.addFloatingText('💥 פיצוץ גלשן!', pPos.x, pPos.y - 24, '#00D4FF', '#0B0F17', 1.05);
+    this.emitHud(true);
+    return true;
+  }
+
+  public launchSkyPierDetour(): void {
+    this.skyPierTimer = SKY_PIER_DURATION;
+    this.skyPierSpawnTimer = 0.1;
+    this.skyPierItemsSpawned = 0;
+    this.skyPierFishSpawned = 0;
+    this.player.y = 3.2;
+    this.player.vy = 0;
+    this.player.isJumping = false;
+    this.player.isSliding = false;
+    this.obstacles = [];
+    this.hitStopTimer = 0.04;
+    this.shakeMagnitude = Math.max(this.shakeMagnitude, 4.5);
+    this.sound.playFever();
+    this.showEventBanner('✨ רציף בונוס מוגבה!');
+    this.emitHud(true);
+  }
+
+  private updateCosmeticWeather(dt: number): void {
+    if (this.phase !== 'playing' && this.phase !== 'start') return;
+    if (this.weatherParticles.length < 36 && Math.random() < dt * 18) {
+      this.weatherParticles.push({
+        x: Math.random() * this.width,
+        y: -10,
+        vx: this.weatherKind === 'rain' ? -45 : -25 + Math.random() * 50,
+        vy: this.weatherKind === 'rain' ? 380 + Math.random() * 140 : 65 + Math.random() * 45,
+        size: this.weatherKind === 'rain' ? 4 : 3.5,
+        kind: this.weatherKind,
+      });
+    }
+    for (let i = this.weatherParticles.length - 1; i >= 0; i--) {
+      const p = this.weatherParticles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.y > this.height + 20 || p.x < -30 || p.x > this.width + 30) {
+        this.weatherParticles.splice(i, 1);
+      }
+    }
+  }
+
   public goToStart(): void {
     this.phase = 'start';
+    this.sound.resetPickupPitch?.();
     this.sound.stopMusic();
     this.obstacles = [];
     this.collectibles = [];
@@ -679,6 +867,13 @@ export class GameEngine {
     this.openingX2Timer = 0;
     this.openingX2BonusDist = 0;
     this.headstartActive = false;
+    this.hoverboardTimer = 0;
+    this.hoverboardCooldown = 0;
+    this.skyPierTimer = 0;
+    this.stormWavePhase = 'idle';
+    this.stormWaveTimer = 0;
+    this.wordHuntPopup = null;
+    this.wordHuntPopupTimer = 0;
     this.boostCooldownTime = 0;
     this.boostCooldownDist = 0;
     this.boostExpiring = false;
@@ -706,6 +901,8 @@ export class GameEngine {
 
   public togglePause(): void {
     if (this.phase === 'playing') {
+      this.hitStopTimer = 0;
+      this.sound.resetPickupPitch?.();
       this.phase = 'paused';
       this.sound.stopMusic();
       this.emitHud(true);
@@ -720,6 +917,8 @@ export class GameEngine {
 
   public pauseIfPlaying(): void {
     if (this.phase === 'playing') {
+      this.hitStopTimer = 0;
+      this.sound.resetPickupPitch?.();
       this.phase = 'paused';
       this.sound.stopMusic();
       this.emitHud(true);
@@ -994,7 +1193,41 @@ export class GameEngine {
       }
     }
     this.updateSeagullEvent(simDt);
+    this.updateStormWaveEvent(simDt);
+    this.updateCosmeticWeather(dt);
     this.updateGhostTrace();
+
+    if (this.wordHuntPopupTimer > 0) {
+      this.wordHuntPopupTimer = Math.max(0, this.wordHuntPopupTimer - dt);
+      if (this.wordHuntPopupTimer <= 0) {
+        this.wordHuntPopup = null;
+      }
+    }
+
+    if (this.hoverboardCooldown > 0 && this.hoverboardTimer <= 0) {
+      this.hoverboardCooldown = Math.max(0, this.hoverboardCooldown - simDt);
+    }
+    const prevHoverboard = this.hoverboardTimer;
+    if (this.hoverboardTimer > 0) {
+      this.hoverboardTimer = Math.max(0, this.hoverboardTimer - simDt);
+      if (prevHoverboard > 0 && this.hoverboardTimer <= 0) {
+        this.hoverboardCooldown = HOVERBOARD_COOLDOWN;
+        this.showEventBanner('🛹 הגלשן נגמר!');
+      }
+    }
+
+    const prevSkyPier = this.skyPierTimer;
+    if (this.skyPierTimer > 0) {
+      this.skyPierTimer = Math.max(0, this.skyPierTimer - simDt);
+      if (prevSkyPier > 0 && this.skyPierTimer <= 0) {
+        this.player.y = 0;
+        this.player.vy = 0;
+        this.player.isJumping = false;
+        this.obstacles = this.obstacles.filter((o) => o.z < -6 || o.z > 34);
+        this.player.invulnTimer = Math.max(this.player.invulnTimer, 1.4);
+        this.showEventBanner('🛬 נחיתה בטוחה!');
+      }
+    }
 
     // Decrement global anti-chaining cooldown ONLY during regular unprotected play
     if (!this.isAnyProtectionActive()) {
@@ -1197,9 +1430,10 @@ export class GameEngine {
             : GRAVITY_DOWN;
       this.player.vy -= g * dt;
 
-      if (this.player.y <= 0) {
+      const floorY = this.skyPierTimer > 0 ? 3.2 : 0;
+      if (this.player.y <= floorY) {
         const slammed = this.player.queuedSlideOnLand;
-        this.player.y = 0;
+        this.player.y = floorY;
         this.player.vy = 0;
         this.player.isJumping = false;
         this.player.coyoteTimer = COYOTE_TIME;
@@ -1235,28 +1469,104 @@ export class GameEngine {
 
     // Progressive fair spawner (respects global anti-chaining cooldown!)
     if (this.tutorialStep === null) {
-      const canSpawnBoost =
-        !this.isAnyTimedBuffActive() &&
-        !this.isAnyProtectionActive() &&
-        !this.isGlobalBoostCooldownActive() &&
-        this.turboCooldownTimer <= 0 &&
-        this.seagullTimer <= 0;
-      const canSpawnHummus = this.shieldBreakCooldownTimer <= 0;
-      const goldenFishBonusChance = Math.min(5, Math.max(0, this.upgrades.upg_lucky_rod ?? 0)) * 0.04;
-      this.spawner.update(
-        this.distance,
-        this.runTime,
-        deltaDist,
-        baseSpeed,
-        this.player.hasShield,
-        this.player.turboTimer > 0,
-        this.obstacles,
-        this.collectibles,
-        this.goldenRushTimer > 0,
-        canSpawnBoost,
-        canSpawnHummus,
-        goldenFishBonusChance
-      );
+      if (this.skyPierTimer > 0) {
+        this.skyPierSpawnTimer -= simDt;
+        if (this.skyPierSpawnTimer <= 0 && this.skyPierItemsSpawned < 24) {
+          this.skyPierSpawnTimer = 0.38;
+          const lane = ([-1, 0, 1] as Lane[])[this.skyPierItemsSpawned % 3];
+          const isFish = this.skyPierItemsSpawned % 6 === 3 && this.skyPierFishSpawned < 4;
+          if (isFish) this.skyPierFishSpawned++;
+          this.skyPierItemsSpawned++;
+          this.collectibles.push({
+            id: 86000 + this.skyPierItemsSpawned,
+            kind: isFish ? 'fish' : 'coin',
+            lane,
+            laneX: lane,
+            z: 62,
+            yWorld: isFish ? 4.45 : 3.45,
+            bobPhase: this.skyPierItemsSpawned * 0.6,
+            isGolden: isFish && this.skyPierFishSpawned === 2,
+            collected: false,
+            magnetized: false,
+          });
+        }
+      } else {
+        const canSpawnBoost =
+          !this.isAnyTimedBuffActive() &&
+          !this.isAnyProtectionActive() &&
+          !this.isGlobalBoostCooldownActive() &&
+          this.turboCooldownTimer <= 0 &&
+          this.seagullTimer <= 0 &&
+          this.stormWavePhase === 'idle';
+        const canSpawnHummus = this.shieldBreakCooldownTimer <= 0;
+        const goldenFishBonusChance = Math.min(5, Math.max(0, this.upgrades.upg_lucky_rod ?? 0)) * 0.04;
+        this.spawner.update(
+          this.distance,
+          this.runTime,
+          deltaDist,
+          baseSpeed,
+          this.player.hasShield,
+          this.player.turboTimer > 0,
+          this.obstacles,
+          this.collectibles,
+          this.goldenRushTimer > 0,
+          canSpawnBoost,
+          canSpawnHummus,
+          goldenFishBonusChance
+        );
+
+        // Sky Pier Golden Ramp (750-950m, never overlaps Seagull, Storm Wave, Headstart, or Fever)
+        if (
+          this.distance >= this.nextSkyRampDist &&
+          this.seagullTimer <= 0 &&
+          this.stormWavePhase === 'idle' &&
+          !this.headstartActive &&
+          this.feverTimer <= 0
+        ) {
+          this.nextSkyRampDist = this.distance + 840;
+          this.obstacles = this.obstacles.filter((o) => !(o.lane === 0 && o.z >= 52));
+          this.obstacles.push({
+            id: 85000 + Math.floor(this.distance),
+            kind: 'sky_ramp',
+            variant: 0,
+            lane: 0,
+            z: 64,
+            smashed: false,
+            smashTime: 0,
+            smashVx: 0,
+            smashVy: 0,
+            smashRot: 0,
+            passed: false,
+          });
+        }
+
+        // Daily Word Hunt letter tile (every 180-240m in a clear lane, max 1 on screen)
+        if (this.distance >= this.nextWordLetterDist) {
+          const nextIdx = this.wordHuntSlots.findIndex((v) => !v);
+          const alreadyOnScreen = this.collectibles.some((c) => !c.collected && c.kind === 'word_letter');
+          if (nextIdx >= 0 && !alreadyOnScreen) {
+            const clearLane = ([-1, 0, 1] as Lane[]).find(
+              (ln) => !this.obstacles.some((o) => o.lane === ln && o.z >= 52 && o.z <= 74)
+            );
+            if (clearLane !== undefined) {
+              this.nextWordLetterDist = this.distance + 205;
+              this.collectibles.push({
+                id: 87000 + nextIdx * 100 + Math.floor(this.distance),
+                kind: 'word_letter',
+                lane: clearLane,
+                laneX: clearLane,
+                z: 64,
+                yWorld: 0.28,
+                bobPhase: nextIdx,
+                collected: false,
+                magnetized: false,
+                wordLetter: this.wordHuntWord[nextIdx],
+                wordSlotIdx: nextIdx,
+              });
+            }
+          }
+        }
+      }
     }
 
     const proj = this.getProjection(0);
@@ -1355,6 +1665,14 @@ export class GameEngine {
       o.z -= deltaDist;
       if (o.smashed) {
         o.smashTime += simDt;
+        continue;
+      }
+
+      if (o.kind === 'sky_ramp') {
+        if (!o.passed && o.z <= 1.2 && o.z >= -0.8 && Math.abs(o.lane - this.player.laneX) < 0.55 && this.player.y < 0.65) {
+          o.passed = true;
+          this.launchSkyPierDetour();
+        }
         continue;
       }
 
@@ -1555,6 +1873,25 @@ export class GameEngine {
       return;
     }
 
+    if (c.kind === 'word_letter') {
+      const slotIdx = typeof c.wordSlotIdx === 'number' ? c.wordSlotIdx : 0;
+      if (slotIdx >= 0 && slotIdx < this.wordHuntSlots.length) {
+        this.wordHuntSlots[slotIdx] = true;
+      }
+      this.wordHuntPopup = {
+        word: this.wordHuntWord,
+        collectedSlots: [...this.wordHuntSlots],
+        justCollectedIndex: slotIdx,
+      };
+      this.wordHuntPopupTimer = 2.4;
+      this.addScoreDelta(45 * mult);
+      this.sound.playCoin();
+      this.spawnBurst(pos.x, pos.y, 8, ['#00D4FF', '#FFB800', '#FFFFFF'], 'star');
+      this.callbacks.onWordHuntLetterCollected?.(slotIdx);
+      this.emitHud(true);
+      return;
+    }
+
     this.counts[c.kind]++;
 
     switch (c.kind) {
@@ -1730,6 +2067,10 @@ export class GameEngine {
       return;
     }
 
+    if (this.tryConsumeHoverboardBlast()) {
+      return;
+    }
+
     if (this.player.hasShield) {
       const shieldLvl = Math.min(5, Math.max(0, this.upgrades.upg_shield ?? 0));
       o.smashed = true;
@@ -1747,8 +2088,8 @@ export class GameEngine {
       this.player.invulnTimer = 1.0 + shieldLvl * 0.2;
       this.shieldBreakCooldownTimer = 18.0;
       this.player.hitTimer = 0.25;
-      this.hitStopTimer = 0.035;
-      this.shakeMagnitude = Math.max(this.shakeMagnitude, 10);
+      this.hitStopTimer = 0.04;
+      this.shakeMagnitude = Math.max(this.shakeMagnitude, 4.5);
       this.sound.playShieldBreak();
       this.triggerHaptic([30, 25, 20]);
       this.spawnBurst(pos.x, pos.y, 9, ['#fde68a', '#f59e0b', '#d98a3f'], 'rect');
@@ -1759,7 +2100,7 @@ export class GameEngine {
 
     this.triggerHaptic([50, 30, 60]);
     this.hitStopTimer = 0.035;
-    this.killedBy = o.kind === 'ramp' ? 'low' : o.kind;
+    this.killedBy = o.kind === 'ramp' || o.kind === 'sky_ramp' ? 'low' : o.kind;
     if (!this.reviveUsed) {
       this.phase = 'revive';
       this.reviveTimer = 4.0;
@@ -1798,7 +2139,9 @@ export class GameEngine {
   }
 
   private triggerGameOver(fxX: number, fxY: number): void {
+    this.hitStopTimer = 0;
     this.phase = 'gameover';
+    this.sound.resetPickupPitch?.();
     this.sound.stopMusic();
     this.shakeMagnitude = 14;
     this.player.hitTimer = 0.4;
@@ -2124,9 +2467,12 @@ export class GameEngine {
       if (
         this.distance >= this.nextSeagullDist &&
         this.feverTimer <= 0 &&
-        this.goldenRushTimer <= 0
+        this.goldenRushTimer <= 0 &&
+        this.skyPierTimer <= 0 &&
+        this.stormWavePhase === 'idle' &&
+        !this.headstartActive
       ) {
-        this.nextSeagullDist += SEAGULL_EVENT_STEP;
+        this.nextSeagullDist += SEAGULL_EVENT_STEP * 2;
         this.seagullTimer = 9.0;
         this.seagullSwoopsLeft = 3;
         this.seagullRobbedInEvent = false;
@@ -2159,10 +2505,16 @@ export class GameEngine {
         this.feverTimer <= 0 &&
         this.player.turboTimer <= 0
       ) {
+        if (this.tryConsumeHoverboardBlast()) {
+          this.seagullZ = -3;
+          return;
+        }
         this.seagullRobbedInEvent = true;
         if (this.player.hasShield) {
           this.player.hasShield = false;
           this.player.invulnTimer = 1.2;
+          this.hitStopTimer = 0.04;
+          this.shakeMagnitude = Math.max(this.shakeMagnitude, 4.5);
           const dropped = Math.min(this.coinsEarned, 8);
           this.coinsEarned = Math.max(0, this.coinsEarned - dropped);
           this.sound.playShieldBreak();
@@ -2232,6 +2584,130 @@ export class GameEngine {
     }
   }
 
+  public startStormWaveEvent(): void {
+    this.nextStormWaveDist += 2000;
+    this.stormWaveTimer = 8.5;
+    this.stormWavePhase = 'warning';
+    this.stormWaveSubTimer = 1.15;
+    this.stormWaveLane = this.player.targetLane;
+    this.stormWaveZ = 56;
+    this.stormWaveSurgesLeft = 3;
+    this.stormWaveHitInEvent = false;
+    this.sound.playSeagullSquawk();
+    this.showEventBanner('🌊 גל סוער! היזהר מהנתיבים המוצפים!');
+  }
+
+  private updateStormWaveEvent(dt: number): void {
+    if (this.tutorialStep !== null) return;
+    if (
+      this.stormWavePhase === 'idle' &&
+      this.distance >= this.nextStormWaveDist &&
+      this.seagullTimer <= 0 &&
+      this.skyPierTimer <= 0 &&
+      !this.headstartActive &&
+      this.feverTimer <= 0
+    ) {
+      this.startStormWaveEvent();
+      return;
+    }
+    if (this.stormWavePhase === 'idle') return;
+
+    this.stormWaveTimer = Math.max(0, this.stormWaveTimer - dt);
+    if (this.stormWavePhase === 'warning') {
+      this.stormWaveSubTimer -= dt;
+      if (this.stormWaveSubTimer <= 0) {
+        this.stormWavePhase = 'surge';
+        this.stormWaveZ = 56;
+        for (const o of this.obstacles) {
+          if (o.kind === 'full' && o.lane !== this.stormWaveLane && o.z > 10) {
+            o.kind = 'low';
+          }
+        }
+        const adjLanes: Lane[] = ([-1, 0, 1] as Lane[]).filter((l) => l !== this.stormWaveLane);
+        adjLanes.forEach((ln, idx) => {
+          this.collectibles.push({
+            id: 83000 + Math.floor(this.time * 100) + idx,
+            kind: 'fish',
+            lane: ln,
+            laneX: ln,
+            z: 34 + idx * 6,
+            yWorld: 1.42,
+            bobPhase: idx,
+            isGolden: idx === 0,
+            collected: false,
+            magnetized: false,
+          });
+        });
+      }
+      return;
+    }
+
+    if (this.stormWavePhase === 'surge') {
+      const surgeSpeed = this.getEffectiveSpeed() + 26;
+      this.stormWaveZ -= surgeSpeed * dt;
+      if (
+        this.stormWaveZ <= 1.2 &&
+        this.stormWaveZ >= -0.9 &&
+        Math.abs(this.stormWaveLane - this.player.laneX) < 0.48 &&
+        this.player.y < 1.25 &&
+        this.player.invulnTimer <= 0
+      ) {
+        if (this.tryConsumeHoverboardBlast()) {
+          this.stormWaveZ = -3;
+          return;
+        }
+        if (this.player.hasShield) {
+          this.player.hasShield = false;
+          this.player.invulnTimer = 1.4;
+          this.hitStopTimer = 0.04;
+          this.shakeMagnitude = Math.max(this.shakeMagnitude, 4.5);
+          this.sound.playShieldBreak();
+          this.showEventBanner('🛡️ המגן חסם את הגל!');
+          this.stormWaveHitInEvent = true;
+          this.stormWaveZ = -3;
+          return;
+        }
+        const pPos = project(this.getProjection(0), this.player.laneX, 0, 0.8);
+        this.killedBy = 'full';
+        this.stormWavePhase = 'idle';
+        this.stormWaveTimer = 0;
+        if (!this.reviveUsed) {
+          this.phase = 'revive';
+          this.reviveTimer = 4.0;
+          this.lastHitFxX = pPos.x;
+          this.lastHitFxY = pPos.y;
+          this.shakeMagnitude = 12;
+          this.player.hitTimer = 0.35;
+          this.sound.playCrash();
+          this.emitHud(true);
+        } else {
+          this.triggerGameOver(pPos.x, pPos.y);
+        }
+        return;
+      }
+
+      if (this.stormWaveZ < -2.5) {
+        this.stormWaveSurgesLeft -= 1;
+        if (this.stormWaveSurgesLeft > 0 && this.stormWaveTimer > 1.5) {
+          this.stormWavePhase = 'warning';
+          this.stormWaveSubTimer = 1.15;
+          this.stormWaveLane = this.player.targetLane;
+          this.stormWaveZ = 56;
+        } else {
+          this.stormWavePhase = 'idle';
+          this.stormWaveTimer = 0;
+          if (!this.stormWaveHitInEvent) {
+            this.addFishDelta(3);
+            this.addCoinDelta(35);
+            this.addScoreDelta(60);
+            this.sound.playNewHighScore();
+            this.showEventBanner('🌊 +35 בונוס גל סוער! +3 דגים');
+          }
+        }
+      }
+    }
+  }
+
   private render(): void {
     const baseSpeed = computeBaseSpeed(this.distance, this.runTime);
     const speedRatio = Math.max(
@@ -2285,6 +2761,23 @@ export class GameEngine {
       buoys: this.buoys,
       isTitleDemo: this.phase === 'start',
       worldId: this.equippedWorld,
+      hoverboardActive: this.hoverboardTimer > 0,
+      equippedHoverboard: this.equippedHoverboard,
+      skyPierActive: this.skyPierTimer > 0,
+      skyPierEndingSoon: this.skyPierTimer > 0 && this.skyPierTimer <= 1.2,
+      stormWave:
+        this.phase === 'playing' && this.stormWavePhase !== 'idle'
+          ? {
+              lane: this.stormWaveLane,
+              z: this.stormWaveZ,
+              phase: this.stormWavePhase,
+              warningRatio:
+                this.stormWavePhase === 'warning'
+                  ? Math.max(0, this.stormWaveSubTimer / 1.15)
+                  : 0,
+            }
+          : null,
+      weatherParticles: this.weatherParticles,
     });
   }
 
@@ -2361,6 +2854,19 @@ export class GameEngine {
     const headstartRemainingRatio = headstartActive
       ? Math.max(0, Math.min(1, (HEADSTART_TARGET_DIST - this.distance) / HEADSTART_TARGET_DIST))
       : 0;
+    const hoverboardActive = this.hoverboardTimer > 0;
+    const hoverboardRemainingRatio = hoverboardActive
+      ? Math.max(0, this.hoverboardTimer / HOVERBOARD_DURATION)
+      : 0;
+    const hoverboardCooldownRatio =
+      this.hoverboardCooldown > 0 ? Math.max(0, this.hoverboardCooldown / HOVERBOARD_COOLDOWN) : 0;
+    const skyPierActive = this.skyPierTimer > 0;
+    const skyPierRemainingRatio = skyPierActive
+      ? Math.max(0, this.skyPierTimer / SKY_PIER_DURATION)
+      : 0;
+    const stormWaveActive = this.stormWavePhase !== 'idle';
+    const stormWaveWarningLane = this.stormWavePhase === 'warning' ? this.stormWaveLane : null;
+    const wordHuntPopup = this.wordHuntPopupTimer > 0 ? this.wordHuntPopup : null;
 
     const targetRivalDist =
       this.rivalDistance > 40 ? this.rivalDistance : this.bestDistance >= 40 ? this.bestDistance : 0;
@@ -2377,7 +2883,7 @@ export class GameEngine {
     const coinDeltaPopup = this.coinDeltaTimer > 0 ? this.coinDeltaAccum : 0;
     const fishDeltaPopup = this.fishDeltaTimer > 0 ? this.fishDeltaAccum : 0;
 
-    const sig = `${this.phase}|${this.mode}|${score}|${distance}|${this.highScore}|${this.coinsEarned}|${totalCoins}|${this.fishEarned}|${fishDeltaPopup}|${speedMetersPerSec}|${difficultyPhase}|${this.comboCount}|${multiplier}|${this.player.hasShield}|${this.player.invulnTimer.toFixed(1)}|${magnetLevel}|${this.player.turboCharge}|${turboActive}|${turboRatio.toFixed(2)}|${this.feverProgress.toFixed(2)}|${feverActive}|${feverRemainingRatio.toFixed(2)}|${goldenRushActive}|${goldenRushRemainingRatio.toFixed(2)}|${hoverRemainingRatio.toFixed(2)}|${giantBananaRemainingRatio.toFixed(2)}|${magnetRemainingRatio.toFixed(2)}|${openingX2RemainingRatio.toFixed(2)}|${headstartActive}|${headstartRemainingRatio.toFixed(2)}|${this.boostExpiring}|${boostCooldownActive}|${this.eventBanner ?? ''}|${scoreDeltaPopup}|${coinDeltaPopup}|${this.floatingTexts.length}|${this.tutorialPrompt ?? ''}|${showRival ? remainingToRival : ''}|${this.duelTarget ? this.duelTarget.targetScore : ''}|${this.reviveTimer.toFixed(1)}|${beatPulse > 0.55 ? 1 : 0}|${muted}|${musicMuted}|${activeTrack}|${currentLyric ?? ''}`;
+    const sig = `${this.phase}|${this.mode}|${score}|${distance}|${this.highScore}|${this.coinsEarned}|${totalCoins}|${this.fishEarned}|${fishDeltaPopup}|${speedMetersPerSec}|${difficultyPhase}|${this.comboCount}|${multiplier}|${this.player.hasShield}|${this.player.invulnTimer.toFixed(1)}|${magnetLevel}|${this.player.turboCharge}|${turboActive}|${turboRatio.toFixed(2)}|${this.feverProgress.toFixed(2)}|${feverActive}|${feverRemainingRatio.toFixed(2)}|${goldenRushActive}|${goldenRushRemainingRatio.toFixed(2)}|${hoverRemainingRatio.toFixed(2)}|${giantBananaRemainingRatio.toFixed(2)}|${magnetRemainingRatio.toFixed(2)}|${openingX2RemainingRatio.toFixed(2)}|${headstartActive}|${headstartRemainingRatio.toFixed(2)}|${hoverboardActive}|${hoverboardRemainingRatio.toFixed(2)}|${this.hoverboardCount}|${hoverboardCooldownRatio.toFixed(2)}|${skyPierActive}|${skyPierRemainingRatio.toFixed(2)}|${stormWaveActive}|${stormWaveWarningLane ?? ''}|${wordHuntPopup ? wordHuntPopup.justCollectedIndex : ''}|${this.boostExpiring}|${boostCooldownActive}|${this.eventBanner ?? ''}|${scoreDeltaPopup}|${coinDeltaPopup}|${this.floatingTexts.length}|${this.tutorialPrompt ?? ''}|${showRival ? remainingToRival : ''}|${this.duelTarget ? this.duelTarget.targetScore : ''}|${this.reviveTimer.toFixed(1)}|${beatPulse > 0.55 ? 1 : 0}|${muted}|${musicMuted}|${activeTrack}|${currentLyric ?? ''}`;
     if (!force && sig === this.lastHudSignature) return;
     this.lastHudSignature = sig;
 
@@ -2407,6 +2913,13 @@ export class GameEngine {
       goldenRushActive,
       goldenRushRemainingRatio,
       hoverRemainingRatio,
+      hoverboardActive,
+      hoverboardRemainingRatio,
+      hoverboardCount: this.hoverboardCount,
+      hoverboardCooldownRatio,
+      skyPierActive,
+      skyPierRemainingRatio,
+      wordHuntPopup,
       giantBananaRemainingRatio,
       magnetRemainingRatio,
       openingX2RemainingRatio,
@@ -2414,6 +2927,8 @@ export class GameEngine {
       headstartRemainingRatio,
       seagullActive: this.seagullPhase !== 'idle',
       seagullWarningLane: this.seagullPhase === 'warning' ? this.seagullLane : null,
+      stormWaveActive,
+      stormWaveWarningLane,
       tutorialPrompt: this.tutorialPrompt,
       rivalName: showRival ? targetRivalLabel : null,
       rivalRemainingMeters: showRival ? remainingToRival : null,
@@ -2648,6 +3163,50 @@ export class GameEngine {
       startRunWithConsumables: (armed: Partial<ArmedConsumables>, mode: RunMode = 'normal') => {
         engine.startGame(false, false, { mode, armedConsumables: armed });
       },
+      activateHoverboard: () => engine.activateHoverboard(),
+      triggerSkyPier: () => {
+        engine.launchSkyPierDetour();
+      },
+      triggerStormWave: () => {
+        engine.startStormWaveEvent();
+      },
+      spawnTestWordLetter: (lane: Lane = 0, z = 12) => {
+        const idx = engine.wordHuntSlots.findIndex((v) => !v);
+        const slotIdx = idx >= 0 ? idx : 0;
+        engine.collectibles.push({
+          id: 97000 + Math.floor(Math.random() * 10000),
+          kind: 'word_letter',
+          lane,
+          laneX: lane,
+          z,
+          yWorld: 0.25,
+          bobPhase: 0,
+          collected: false,
+          magnetized: false,
+          wordLetter: engine.wordHuntWord[slotIdx] ?? 'ח',
+          wordSlotIdx: slotIdx,
+        });
+      },
+      triggerHitStop: () => {
+        engine.hitStopTimer = 0.042;
+        engine.shakeMagnitude = Math.max(engine.shakeMagnitude, 4.5);
+      },
+      getHoverboardState: () => ({
+        active: engine.hoverboardTimer > 0,
+        remaining: Number(engine.hoverboardTimer.toFixed(2)),
+        cooldown: Number(engine.hoverboardCooldown.toFixed(2)),
+        usesInRun: engine.hoverboardUsesInRun,
+        count: engine.hoverboardCount,
+      }),
+      getWordHuntState: () => ({
+        dateKey: getTodaySeedKey(),
+        word: engine.wordHuntWord,
+        collectedSlots: [...engine.wordHuntSlots],
+        completedToday: engine.wordHuntSlots.every(Boolean),
+        streakDays: 0,
+      }),
+      getAudioPitchStep: () => engine.sound.getPickupPitchStep?.() ?? 0,
+      getWeatherCount: () => engine.weatherParticles.length,
       getCollectiblesSnapshot: () =>
         engine.collectibles.map((c) => ({
           kind: c.kind,
@@ -2657,6 +3216,8 @@ export class GameEngine {
           yWorld: Number(c.yWorld.toFixed(3)),
           magnetized: Boolean(c.magnetized),
           collected: Boolean(c.collected),
+          wordLetter: c.wordLetter,
+          wordSlotIdx: c.wordSlotIdx,
         })),
       getPhysicsSnapshot: () => ({
         phase: engine.phase,
@@ -2678,6 +3239,9 @@ export class GameEngine {
         openingX2Timer: Number(engine.openingX2Timer.toFixed(2)),
         headstartActive: engine.headstartActive,
         revivedUsed: engine.reviveUsed,
+        hoverboardActive: engine.hoverboardTimer > 0,
+        skyPierActive: engine.skyPierTimer > 0,
+        stormWaveActive: engine.stormWavePhase !== 'idle',
       }),
     };
   }

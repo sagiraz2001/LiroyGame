@@ -131,6 +131,26 @@ export function HUD({
     });
   }
 
+  if (hud.hoverboardActive) {
+    activeRings.push({
+      id: 'hud-ring-hoverboard',
+      ratio: hud.hoverboardRemainingRatio,
+      color: '#00D4FF',
+      emoji: '🛹',
+      label: 'גלשן מרחף',
+    });
+  }
+
+  if (hud.skyPierActive) {
+    activeRings.push({
+      id: 'hud-ring-skypier',
+      ratio: hud.skyPierRemainingRatio,
+      color: '#FFB800',
+      emoji: '✨',
+      label: 'רציף בונוס מוגבה',
+    });
+  }
+
   if (hud.openingX2RemainingRatio > 0) {
     activeRings.push({
       id: 'hud-ring-x2',
@@ -324,7 +344,57 @@ export function HUD({
           )}
         </div>
 
-        {/* Major-event compact toast banner (500m, Record Gate, Boost Activation, Seagull) */}
+        {/* Ephemeral 2.4s Daily Word Hunt RTL slot popup (never permanently expands top HUD) */}
+        {hud.wordHuntPopup && (
+          <div
+            className="hud-word-hunt-popup"
+            id="hud-word-hunt-popup"
+            dir="rtl"
+            role="status"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              margin: '4px auto 0',
+              padding: '5px 10px',
+              borderRadius: 999,
+              background: 'rgba(11, 15, 23, 0.88)',
+              border: '1.5px solid #00D4FF',
+              boxShadow: '0 4px 16px rgba(0,0,0,0.35)',
+            }}
+          >
+            {Array.from(hud.wordHuntPopup.word).map((ch, idx) => {
+              const collected = hud.wordHuntPopup?.collectedSlots[idx];
+              const isJust = hud.wordHuntPopup?.justCollectedIndex === idx;
+              return (
+                <span
+                  key={idx}
+                  style={{
+                    width: 22,
+                    height: 24,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: 6,
+                    fontSize: '0.82rem',
+                    fontWeight: 900,
+                    background: isJust
+                      ? '#FFB800'
+                      : collected
+                        ? 'rgba(0, 212, 255, 0.28)'
+                        : 'rgba(148, 163, 184, 0.16)',
+                    color: isJust ? '#0B0F17' : collected ? '#FFFFFF' : '#64748B',
+                    border: `1px solid ${isJust ? '#FEF08A' : collected ? '#00D4FF' : 'rgba(148,163,184,0.3)'}`,
+                  }}
+                >
+                  {collected ? ch : '_'}
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Major-event compact toast banner (500m, Record Gate, Boost Activation, Seagull, Storm Wave) */}
         {hud.eventBanner && (
           <div className="hud-event-banner" id="hud-event-banner" role="status">
             {hud.eventBanner}

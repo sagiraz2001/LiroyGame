@@ -9,7 +9,11 @@ import {
   FISH_REVIVE_TOKEN_PRICE,
   getShopItem,
   getUpgradeNextPrice,
+  HOVERBOARD_CHARGE_COINS,
+  HOVERBOARD_CHARGE_FISH,
+  HOVERBOARD_DEFS,
   isSkinId,
+  MAX_HOVERBOARDS,
   MusicTrackId,
   PIER_CHEST_FISH_COST,
   SHOP_CATEGORIES,
@@ -24,7 +28,7 @@ import {
   WORLD_CATALOG,
   WorldId,
 } from '../game/worlds';
-import { ConsumableId, FishExclusiveId, PlayerProfile } from '../game/types';
+import { ConsumableId, FishExclusiveId, HoverboardId, PlayerProfile } from '../game/types';
 import { type PierLootChestReward } from '../services/profileService';
 import {
   BagIcon,
@@ -65,6 +69,10 @@ interface ShopModalProps {
   onBuyFishExclusive?: (id: FishExclusiveId) => { ok: true } | { ok: false; error: string };
   onOpenPierChest?: () => { ok: true; reward: PierLootChestReward } | { ok: false; error: string };
   onEquipLegendTitle?: () => void;
+  onBuyHoverboardCharge?: (currency: 'coins' | 'fish') => { ok: true } | { ok: false; error: string };
+  onBuyHoverboardSkin?: (id: HoverboardId) => { ok: true } | { ok: false; error: string };
+  onEquipHoverboardSkin?: (id: HoverboardId) => void;
+  onToggleShuffleLoadout?: () => void;
   onClose: () => void;
 }
 
@@ -89,6 +97,10 @@ export function ShopModal({
   onBuyFishExclusive,
   onOpenPierChest,
   onEquipLegendTitle,
+  onBuyHoverboardCharge,
+  onBuyHoverboardSkin,
+  onEquipHoverboardSkin,
+  onToggleShuffleLoadout,
   onClose,
 }: ShopModalProps) {
   const [category, setCategory] = useState<ShopCategory>('outfit');
@@ -179,18 +191,39 @@ export function ShopModal({
             <BagIcon />
             <span>החנות של לירוי</span>
           </h2>
-          <button
-            type="button"
-            id="close-shop-btn"
-            className="close-btn"
-            onClick={() => {
-              onStopPreview();
-              onClose();
-            }}
-            aria-label="סגור חנות"
-          >
-            ✕
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              id="shop-shuffle-loadout-btn"
+              onClick={onToggleShuffleLoadout}
+              style={{
+                appearance: 'none',
+                border: `1px solid ${profile.shuffleLoadout ? '#00D4FF' : 'rgba(148,163,184,0.3)'}`,
+                borderRadius: 999,
+                padding: '5px 10px',
+                background: profile.shuffleLoadout ? 'rgba(0,212,255,0.2)' : 'rgba(15,23,42,0.7)',
+                color: profile.shuffleLoadout ? '#7DD3FC' : '#CBD5E1',
+                fontFamily: 'var(--font-main)',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              {profile.shuffleLoadout ? 'מצב אקראי ✓' : 'מצב אקראי בכל ריצה'}
+            </button>
+            <button
+              type="button"
+              id="close-shop-btn"
+              className="close-btn"
+              onClick={() => {
+                onStopPreview();
+                onClose();
+              }}
+              aria-label="סגור חנות"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         <div className="shop-body-layout">
@@ -355,6 +388,136 @@ export function ShopModal({
                         >
                           <FishIcon size={14} color="#0B0F17" />
                           <span>{c.priceFish}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Hoverboards: Charges + 4 Skins */}
+              <div className="fish-market-section-title" style={{ fontSize: '0.78rem', fontWeight: 900, color: '#00D4FF', marginTop: 4 }}>
+                גלשן מרחף (דאבל-טאפ בריצה · {profile.hoverboards ?? 2}/{MAX_HOVERBOARDS})
+              </div>
+              <div className="shop-item-row" id="shop-item-hoverboard_charge">
+                <div className="shop-item-badge" style={{ backgroundColor: '#00D4FF' }}>
+                  <BoltIcon size={21} color="#0B0F17" />
+                </div>
+                <div className="shop-item-info">
+                  <div className="shop-item-name">
+                    <span>טעינת גלשן מרחף</span>
+                    <span className="upgrade-lvl-tag" dir="ltr">
+                      {profile.hoverboards ?? 2}/{MAX_HOVERBOARDS}
+                    </span>
+                  </div>
+                  <div className="shop-item-desc">דאבל-טאפ להפעלה ל-15ש׳ + פיצוץ מגן בעת פגיעה</div>
+                </div>
+                <div className="shop-row-actions" style={{ display: 'flex', gap: 5 }}>
+                  {(profile.hoverboards ?? 2) >= MAX_HOVERBOARDS ? (
+                    <span className="shop-max-pill">מקסימום</span>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        id="buy-hoverboard-fish"
+                        className="shop-action-btn buy"
+                        disabled={(profile.fishBalance ?? 0) < HOVERBOARD_CHARGE_FISH}
+                        onClick={() => {
+                          const res = onBuyHoverboardCharge?.('fish');
+                          if (res?.ok) setFeedback({ kind: 'success', text: 'נוסף גלשן למלאי!' });
+                          else if (res && !res.ok) setFeedback({ kind: 'error', text: res.error });
+                        }}
+                        style={{
+                          background: 'linear-gradient(180deg, #00D4FF 0%, #0284C7 100%)',
+                          color: '#0B0F17',
+                        }}
+                      >
+                        <FishIcon size={13} color="#0B0F17" />
+                        <span>{HOVERBOARD_CHARGE_FISH}</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="buy-hoverboard-coins"
+                        className="shop-action-btn buy"
+                        disabled={profile.coinsBalance < HOVERBOARD_CHARGE_COINS}
+                        onClick={() => {
+                          const res = onBuyHoverboardCharge?.('coins');
+                          if (res?.ok) setFeedback({ kind: 'success', text: 'נוסף גלשן למלאי!' });
+                          else if (res && !res.ok) setFeedback({ kind: 'error', text: res.error });
+                        }}
+                      >
+                        <img src={assets.coinDataUrl} alt="" style={{ width: 14, height: 14 }} />
+                        <span>{HOVERBOARD_CHARGE_COINS}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {HOVERBOARD_DEFS.map((hb) => {
+                const owned = Boolean(hb.isDefaultFree) || (profile.ownedHoverboards ?? ['board_classic']).includes(hb.id);
+                const equipped = (profile.equippedHoverboard ?? 'board_classic') === hb.id;
+                const isFish = Boolean(hb.priceFish && hb.priceFish > 0);
+                const canAfford = isFish
+                  ? (profile.fishBalance ?? 0) >= (hb.priceFish ?? 0)
+                  : profile.coinsBalance >= (hb.priceCoins ?? 0);
+                return (
+                  <div key={hb.id} className={`shop-item-row ${equipped ? 'equipped' : ''}`} id={`shop-item-${hb.id}`}>
+                    <div className="shop-item-badge" style={{ backgroundColor: hb.primaryColor }}>
+                      <SparkleIcon size={20} color="#0B0F17" />
+                    </div>
+                    <div className="shop-item-info">
+                      <div className="shop-item-name">
+                        <span>{hb.name}</span>
+                        <span className="owned-tag" style={{ background: 'rgba(0,212,255,0.14)', color: '#7DD3FC' }}>
+                          {hb.rarity}
+                        </span>
+                      </div>
+                      <div className="shop-item-desc">{hb.description}</div>
+                    </div>
+                    <div className="shop-row-actions">
+                      {!owned ? (
+                        <button
+                          type="button"
+                          id={`buy-${hb.id}`}
+                          className="shop-action-btn buy"
+                          disabled={!canAfford}
+                          onClick={() => {
+                            const res = onBuyHoverboardSkin?.(hb.id);
+                            if (res?.ok) setFeedback({ kind: 'success', text: `תתחדש! "${hb.name}" הופעל!` });
+                            else if (res && !res.ok) setFeedback({ kind: 'error', text: res.error });
+                          }}
+                          style={
+                            isFish
+                              ? { background: 'linear-gradient(180deg, #00D4FF 0%, #0284C7 100%)', color: '#0B0F17' }
+                              : undefined
+                          }
+                        >
+                          {isFish ? (
+                            <>
+                              <FishIcon size={13} color="#0B0F17" />
+                              <span>{hb.priceFish}</span>
+                            </>
+                          ) : (
+                            <>
+                              <img src={assets.coinDataUrl} alt="" style={{ width: 14, height: 14 }} />
+                              <span>{hb.priceCoins}</span>
+                            </>
+                          )}
+                        </button>
+                      ) : equipped ? (
+                        <span className="shop-active-pill">פעיל ✓</span>
+                      ) : (
+                        <button
+                          type="button"
+                          id={`equip-${hb.id}`}
+                          className="shop-action-btn equip"
+                          onClick={() => {
+                            onEquipHoverboardSkin?.(hb.id);
+                            setFeedback({ kind: 'success', text: `"${hb.name}" הופעל!` });
+                          }}
+                        >
+                          הפעל
                         </button>
                       )}
                     </div>

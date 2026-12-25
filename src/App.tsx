@@ -19,11 +19,13 @@ import {
   ConsumableId,
   DuelTarget,
   FishExclusiveId,
+  HoverboardId,
   HudSnapshot,
   InputAction,
   PlayerProfile,
   RunStats,
 } from './game/types';
+import { clearDuelQueryFromUrl, parseIncomingDuelFromUrl } from './utils/duelLink';
 import {
   ACHIEVEMENTS,
   getClaimedTier,
@@ -45,19 +47,25 @@ import {
 import {
   buyConsumableWithFish,
   buyFishExclusive,
+  buyHoverboardCharge,
+  buyHoverboardSkin,
   buyReviveTokenWithFish,
   claimAchievement,
   claimDailyMission,
   claimDailyStreakReward,
   claimWeeklyMission,
+  collectWordHuntLetter,
   consumeArmedConsumablesForRun,
+  consumeHoverboardCharge,
   consumePendingFreeShield,
+  equipHoverboardSkin,
   equipProfileTitle,
   equipWorld,
   grantDebugCoins,
   loadLocalProfile,
   openMysteryChest,
   openPierLootChest,
+  pickShuffledLoadout,
   purchaseShopItem,
   purchaseUpgrade,
   purchaseWorld,
@@ -73,6 +81,7 @@ import {
   toggleGhostRival,
   toggleLyricsTicker,
   toggleMusicShuffle,
+  toggleShuffleLoadout,
   useReviveToken,
 } from './services/profileService';
 import { DailyChallengeModal } from './components/DailyChallengeModal';
@@ -154,6 +163,15 @@ const INITIAL_HUD: HudSnapshot = {
   scoreDeltaPopup: 0,
   coinDeltaPopup: 0,
   floatingTextCount: 0,
+  stormWaveActive: false,
+  stormWaveWarningLane: null,
+  hoverboardActive: false,
+  hoverboardRemainingRatio: 0,
+  hoverboardCount: 2,
+  hoverboardCooldownRatio: 0,
+  skyPierActive: false,
+  skyPierRemainingRatio: 0,
+  wordHuntPopup: null,
   stats: {
     score: 0,
     distance: 0,
@@ -189,6 +207,7 @@ export function App() {
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
   const activeModalRef = useRef<ActiveModal>('none');
   activeModalRef.current = activeModal;
+  const [incomingDuel, setIncomingDuel] = useState<DuelTarget | null>(() => parseIncomingDuelFromUrl());
 
   const [previewingTrackId, setPreviewingTrackId] = useState<MusicTrackId | null>(null);
   const previewingTrackIdRef = useRef<MusicTrackId | null>(null);
@@ -328,6 +347,9 @@ export function App() {
       musicShuffle: p.shuffleTracks,
       recordGateDistance: p.bestDistance,
       recordGateLabel: '🏆 שער השיא שלך!',
+      hoverboards: p.hoverboards ?? 2,
+      equippedHoverboard: p.equippedHoverboard,
+      wordHuntState: p.wordHuntState,
     });
   };
 
@@ -404,6 +426,15 @@ export function App() {
       onDebugAddCoins: (amount: number) => {
         const updated = grantDebugCoins(profileRef.current, amount);
         setProfile(updated);
+      },
+      onHoverboardConsumed: () => {
+        const updated = consumeHoverboardCharge(profileRef.current);
+        setProfile(updated);
+      },
+      onWordHuntLetterCollected: (slotIdx: number) => {
+        const res = collectWordHuntLetter(profileRef.current, slotIdx);
+        setProfile(res.profile);
+        return res;
       },
     });
     engineRef.current = engine;
@@ -491,10 +522,17 @@ export function App() {
         return;
       }
 
+      if (e.key === ' ' || key === 'e' || e.key === 'Shift') {
+        if (window.__LIROY_GAME__?.phase === 'playing') {
+          engine.activateHoverboard();
+        }
+        return;
+      }
+
       let action: InputAction | null = null;
       if (e.key === 'ArrowLeft' || key === 'a') action = 'left';
       else if (e.key === 'ArrowRight' || key === 'd') action = 'right';
-      else if (e.key === 'ArrowUp' || key === 'w' || e.key === ' ') action = 'jump';
+      else if (e.key === 'ArrowUp' || key === 'w') action = 'jump';
       else if (e.key === 'ArrowDown' || key === 's') action = 'slide';
 
       if (action) {
@@ -509,6 +547,9 @@ export function App() {
     let startTime = 0;
     let gestureHandled = false;
     let activeTouchId: number | null = null;
+    let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
 
     const handleSwipeCheck = (curX: number, curY: number, isEnd: boolean) => {
       if (gestureHandled) return;
@@ -523,6 +564,7 @@ export function App() {
       if (absX < threshold && absY < threshold) return;
 
       gestureHandled = true;
+      lastTapTime = 0;
       if (absX > absY) {
         engine.handleAction(dx < 0 ? 'left' : 'right');
       } else {
@@ -566,9 +608,29 @@ export function App() {
       for (let i = 0; i < e.changedTouches.length; i++) {
         const touch = e.changedTouches[i];
         if (touch.identifier === activeTouchId) {
-          const elapsed = performance.now() - startTime;
+          const now = performance.now();
+          const elapsed = now - startTime;
           if (!gestureHandled && elapsed < 380) {
             handleSwipeCheck(touch.clientX, touch.clientY, true);
+          }
+          if (!gestureHandled && elapsed < 220) {
+            const moved = Math.hypot(touch.clientX - startX, touch.clientY - startY);
+            if (moved < 14) {
+              if (
+                lastTapTime > 0 &&
+                now - lastTapTime <= 320 &&
+                Math.hypot(touch.clientX - lastTapX, touch.clientY - lastTapY) < 42
+              ) {
+                engine.activateHoverboard();
+                lastTapTime = 0;
+              } else {
+                lastTapTime = now;
+                lastTapX = touch.clientX;
+                lastTapY = touch.clientY;
+              }
+            } else {
+              lastTapTime = 0;
+            }
           }
           activeTouchId = null;
           gestureHandled = false;
@@ -627,12 +689,16 @@ export function App() {
     setActiveModal('none');
     soundRef.current?.unlock();
     let curr = profileRef.current;
+    if (curr.shuffleLoadout) {
+      curr = pickShuffledLoadout(curr);
+    }
     const hadFreeShield = Boolean(curr.pendingFreeShield);
     if (hadFreeShield) {
       curr = consumePendingFreeShield(curr);
     }
     const consumed = consumeArmedConsumablesForRun(curr, 'normal');
     setProfile(consumed.profile);
+    syncEngineFromProfile(consumed.profile);
     engineRef.current?.startGame(hadFreeShield, false, {
       mode: 'normal',
       armedConsumables: consumed.active,
@@ -792,6 +858,38 @@ export function App() {
     soundRef.current?.unlock();
     soundRef.current?.playEquip();
     setProfile(equipProfileTitle(profileRef.current, FISH_TITLE_LEGEND_LABEL));
+  };
+
+  const handleBuyHoverboardCharge = (currency: 'coins' | 'fish') => {
+    soundRef.current?.unlock();
+    const res = buyHoverboardCharge(profileRef.current, currency);
+    if (res.ok) {
+      soundRef.current?.playBuy();
+      setProfile(res.profile);
+    }
+    return res;
+  };
+
+  const handleBuyHoverboardSkin = (id: HoverboardId) => {
+    soundRef.current?.unlock();
+    const res = buyHoverboardSkin(profileRef.current, id);
+    if (res.ok) {
+      soundRef.current?.playBuy();
+      setProfile(res.profile);
+    }
+    return res;
+  };
+
+  const handleEquipHoverboardSkin = (id: HoverboardId) => {
+    soundRef.current?.unlock();
+    soundRef.current?.playEquip();
+    setProfile(equipHoverboardSkin(profileRef.current, id));
+  };
+
+  const handleToggleShuffleLoadout = () => {
+    soundRef.current?.unlock();
+    soundRef.current?.playEquip();
+    setProfile(toggleShuffleLoadout(profileRef.current));
   };
 
   const handleOpenChest = () => {
@@ -1182,6 +1280,7 @@ export function App() {
         <GameOverModal
           stats={hud.stats}
           profile={profile}
+          assets={assets}
           itemDataUrls={assets.itemDataUrls}
           onReplay={handleStart}
           onOpenShop={() => setActiveModal('shop')}
@@ -1215,6 +1314,10 @@ export function App() {
           onBuyFishExclusive={handleBuyFishExclusive}
           onOpenPierChest={handleOpenPierChest}
           onEquipLegendTitle={handleEquipLegendTitle}
+          onBuyHoverboardCharge={handleBuyHoverboardCharge}
+          onBuyHoverboardSkin={handleBuyHoverboardSkin}
+          onEquipHoverboardSkin={handleEquipHoverboardSkin}
+          onToggleShuffleLoadout={handleToggleShuffleLoadout}
           onClose={() => {
             handleStopPreview();
             setActiveModal('none');
@@ -1279,6 +1382,75 @@ export function App() {
           onSignOut={handleSignOut}
           onClose={() => setActiveModal('none')}
         />
+      )}
+
+      {incomingDuel && activeModal === 'none' && hud.phase === 'start' && (
+        <div
+          className="modal-backdrop"
+          id="incoming-duel-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="אתגר חדש"
+        >
+          <div className="modal-card modal-card-compact" dir="rtl">
+            <div className="modal-header">
+              <div className="modal-title-wrap">
+                <h2 className="modal-title">אתגר ישיר מחבר</h2>
+                <p className="modal-subtitle">
+                  <span dir="ltr">@{incomingDuel.username}</span> מאתגר אותך! 🎯
+                </p>
+              </div>
+              <button
+                type="button"
+                className="close-btn"
+                aria-label="סגור"
+                onClick={() => {
+                  clearDuelQueryFromUrl();
+                  setIncomingDuel(null);
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="modal-body" style={{ display: 'grid', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '10px 12px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                  <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.68)' }}>ניקוד יעד</span>
+                  <strong className="num tabular-nums" style={{ fontSize: '1.08rem', color: '#FFB800' }}>{incomingDuel.targetScore.toLocaleString('he-IL')}</strong>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '10px 12px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                  <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.68)' }}>מרחק יעד</span>
+                  <strong className="num tabular-nums" style={{ fontSize: '1.08rem', color: '#00D4FF' }}>{incomingDuel.targetDistance.toLocaleString('he-IL')} מ׳</strong>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-primary btn-gold"
+                id="accept-duel-btn"
+                onClick={() => {
+                  const target = incomingDuel;
+                  clearDuelQueryFromUrl();
+                  setIncomingDuel(null);
+                  handleStartDuel(target);
+                }}
+              >
+                קבל אתגר וצא לרוץ!
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                id="dismiss-duel-btn"
+                onClick={() => {
+                  clearDuelQueryFromUrl();
+                  setIncomingDuel(null);
+                }}
+              >
+                אולי אחר כך
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {isQaAudioEnabled && qaAudioDiag && (

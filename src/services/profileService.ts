@@ -18,19 +18,28 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  DEFAULT_HOVERBOARD_ID,
   DEFAULT_SKIN_ID,
   DEFAULT_TRACK_ID,
   FISH_EXCLUSIVES,
   FISH_MARKET_CONSUMABLES,
   FISH_REVIVE_TOKEN_PRICE,
   FISH_TITLE_LEGEND_LABEL,
+  getDailyWordForDate,
   getShopItem,
   getUpgradeDef,
   getUpgradeNextPrice,
+  getWordHuntStreakReward,
+  HOVERBOARD_CHARGE_COINS,
+  HOVERBOARD_CHARGE_FISH,
+  HOVERBOARD_DEFS,
+  isHoverboardId,
   MAX_CONSUMABLE_QTY,
+  MAX_HOVERBOARDS,
   migrateOutfitToSkin,
   migrateTrackId,
   PIER_CHEST_FISH_COST,
+  STARTER_HOVERBOARDS,
   type CosmeticSlot,
   type EquippedGear,
   type MusicTrackId,
@@ -45,8 +54,10 @@ import {
   type DeathHazardKind,
   type FishExclusiveId,
   type FriendLeaderboardEntry,
+  type HoverboardId,
   type PlayerProfile,
   type RunStats,
+  type WordHuntState,
 } from '../game/types';
 import {
   DEFAULT_WORLD_ID,
@@ -364,6 +375,11 @@ export function createGuestProfile(): PlayerProfile {
     consumables: { boost_start_shield: 0, boost_x2_start: 0, boost_headstart_250: 0 },
     armedConsumables: { boost_start_shield: false, boost_x2_start: false, boost_headstart_250: false },
     ownedFishExclusives: [],
+    hoverboards: STARTER_HOVERBOARDS,
+    ownedHoverboards: [DEFAULT_HOVERBOARD_ID],
+    equippedHoverboard: DEFAULT_HOVERBOARD_ID,
+    wordHuntState: ensureTodayWordHunt(),
+    shuffleLoadout: false,
     xp: 0,
     ownedItems: [DEFAULT_TRACK_ID, DEFAULT_SKIN_ID],
     equipped: { skin: DEFAULT_SKIN_ID, music: DEFAULT_TRACK_ID },
@@ -384,6 +400,52 @@ export function createGuestProfile(): PlayerProfile {
     showLyricsTicker: true,
     friends: [],
     lastUpdated: Date.now(),
+  };
+}
+
+function sanitizeOwnedHoverboards(raw: unknown): HoverboardId[] {
+  const set = new Set<HoverboardId>([DEFAULT_HOVERBOARD_ID]);
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && isHoverboardId(item)) {
+        set.add(item);
+      }
+    }
+  }
+  return Array.from(set);
+}
+
+function sanitizeEquippedHoverboard(raw: unknown, owned: HoverboardId[]): HoverboardId {
+  if (typeof raw === 'string' && isHoverboardId(raw) && owned.includes(raw)) {
+    return raw;
+  }
+  return DEFAULT_HOVERBOARD_ID;
+}
+
+export function ensureTodayWordHunt(raw?: WordHuntState): WordHuntState {
+  const todayKey = getTodayDateKey();
+  const word = getDailyWordForDate(todayKey);
+  if (raw && raw.dateKey === todayKey && raw.word === word && Array.isArray(raw.collectedSlots) && raw.collectedSlots.length === word.length) {
+    return {
+      dateKey: todayKey,
+      word,
+      collectedSlots: raw.collectedSlots.map(Boolean),
+      completedToday: Boolean(raw.completedToday),
+      streakDays: Math.max(0, Number(raw.streakDays) || 0),
+      lastCompletedDate: raw.lastCompletedDate,
+    };
+  }
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+  const keepStreak = raw?.lastCompletedDate === yKey || raw?.lastCompletedDate === todayKey ? Math.max(0, Number(raw?.streakDays) || 0) : 0;
+  return {
+    dateKey: todayKey,
+    word,
+    collectedSlots: Array.from({ length: word.length }, () => false),
+    completedToday: false,
+    streakDays: keepStreak,
+    lastCompletedDate: raw?.lastCompletedDate,
   };
 }
 
@@ -588,6 +650,17 @@ export function loadLocalProfile(): PlayerProfile {
       consumables: sanitizeConsumables(parsed.consumables),
       armedConsumables: sanitizeArmedConsumables(parsed.armedConsumables, parsed.consumables),
       ownedFishExclusives: sanitizeFishExclusives(parsed.ownedFishExclusives),
+      hoverboards:
+        typeof parsed.hoverboards === 'number' && Number.isFinite(parsed.hoverboards)
+          ? Math.min(MAX_HOVERBOARDS, Math.max(0, Math.floor(parsed.hoverboards)))
+          : STARTER_HOVERBOARDS,
+      ownedHoverboards: sanitizeOwnedHoverboards(parsed.ownedHoverboards),
+      equippedHoverboard: sanitizeEquippedHoverboard(
+        parsed.equippedHoverboard,
+        sanitizeOwnedHoverboards(parsed.ownedHoverboards)
+      ),
+      wordHuntState: ensureTodayWordHunt(parsed.wordHuntState),
+      shuffleLoadout: Boolean(parsed.shuffleLoadout),
       totalHummus: Math.max(0, Number(parsed.totalHummus) || 0),
       totalFish: Math.max(0, Number(parsed.totalFish) || 0),
       unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
@@ -696,6 +769,14 @@ export async function syncProfileToFirestore(profile: PlayerProfile): Promise<vo
         consumables: sanitizeConsumables(profile.consumables),
         armedConsumables: sanitizeArmedConsumables(profile.armedConsumables, profile.consumables),
         ownedFishExclusives: sanitizeFishExclusives(profile.ownedFishExclusives),
+        hoverboards: Math.min(MAX_HOVERBOARDS, Math.max(0, profile.hoverboards ?? STARTER_HOVERBOARDS)),
+        ownedHoverboards: sanitizeOwnedHoverboards(profile.ownedHoverboards),
+        equippedHoverboard: sanitizeEquippedHoverboard(
+          profile.equippedHoverboard,
+          sanitizeOwnedHoverboards(profile.ownedHoverboards)
+        ),
+        wordHuntState: ensureTodayWordHunt(profile.wordHuntState),
+        shuffleLoadout: Boolean(profile.shuffleLoadout),
         totalHummus: profile.totalHummus ?? 0,
         totalFish: profile.totalFish ?? 0,
         unlockedAchievements: profile.unlockedAchievements ?? [],
@@ -991,6 +1072,34 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
             ...sanitizeFishExclusives(local.ownedFishExclusives),
           ])
         ),
+        hoverboards: Math.min(
+          MAX_HOVERBOARDS,
+          Math.max(
+            typeof remote.hoverboards === 'number' ? remote.hoverboards : STARTER_HOVERBOARDS,
+            typeof local.hoverboards === 'number' ? local.hoverboards : STARTER_HOVERBOARDS
+          )
+        ),
+        ownedHoverboards: Array.from(
+          new Set<HoverboardId>([
+            ...sanitizeOwnedHoverboards(remote.ownedHoverboards),
+            ...sanitizeOwnedHoverboards(local.ownedHoverboards),
+          ])
+        ),
+        equippedHoverboard: sanitizeEquippedHoverboard(
+          remote.equippedHoverboard ?? local.equippedHoverboard,
+          Array.from(
+            new Set<HoverboardId>([
+              ...sanitizeOwnedHoverboards(remote.ownedHoverboards),
+              ...sanitizeOwnedHoverboards(local.ownedHoverboards),
+            ])
+          )
+        ),
+        wordHuntState: ensureTodayWordHunt(
+          (remote.wordHuntState?.completedToday ? remote.wordHuntState : undefined) ??
+            local.wordHuntState ??
+            remote.wordHuntState
+        ),
+        shuffleLoadout: Boolean(remote.shuffleLoadout ?? local.shuffleLoadout),
         totalHummus: Math.max(Number(remote.totalHummus || 0), local.totalHummus ?? 0),
         totalFish: Math.max(Number(remote.totalFish || 0), local.totalFish ?? 0),
         unlockedAchievements: Array.from(
@@ -1042,6 +1151,11 @@ function buildGuestFromCurrent(current: PlayerProfile): PlayerProfile {
   guest.consumables = sanitizeConsumables(current.consumables);
   guest.armedConsumables = sanitizeArmedConsumables(current.armedConsumables, current.consumables);
   guest.ownedFishExclusives = sanitizeFishExclusives(current.ownedFishExclusives);
+  guest.hoverboards = current.hoverboards ?? STARTER_HOVERBOARDS;
+  guest.ownedHoverboards = sanitizeOwnedHoverboards(current.ownedHoverboards);
+  guest.equippedHoverboard = sanitizeEquippedHoverboard(current.equippedHoverboard, guest.ownedHoverboards);
+  guest.wordHuntState = ensureTodayWordHunt(current.wordHuntState);
+  guest.shuffleLoadout = Boolean(current.shuffleLoadout);
   guest.ownedItems = musicState.ownedItems;
   guest.equipped = musicState.equipped;
   guest.upgrades = { ...current.upgrades };
@@ -1969,6 +2083,220 @@ export function openPierLootChest(
   saveLocalProfile(updated);
   void syncProfileToFirestore(updated);
   return { ok: true, profile: updated, reward };
+}
+
+export function buyHoverboardCharge(
+  profile: PlayerProfile,
+  currency: 'coins' | 'fish'
+): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+  const current = Math.max(0, profile.hoverboards ?? 0);
+  if (current >= MAX_HOVERBOARDS) {
+    return { ok: false, error: `הגעת למקסימום גלשנים במלאי (${MAX_HOVERBOARDS})` };
+  }
+  if (currency === 'fish') {
+    const fish = Math.max(0, profile.fishBalance ?? 0);
+    if (fish < HOVERBOARD_CHARGE_FISH) {
+      return { ok: false, error: `חסרים דגים! נדרשים ${HOVERBOARD_CHARGE_FISH} דגים` };
+    }
+    const updated: PlayerProfile = {
+      ...profile,
+      fishBalance: fish - HOVERBOARD_CHARGE_FISH,
+      hoverboards: Math.min(MAX_HOVERBOARDS, current + 1),
+      lastUpdated: Date.now(),
+    };
+    saveLocalProfile(updated);
+    void syncProfileToFirestore(updated);
+    return { ok: true, profile: updated };
+  }
+  if (profile.coinsBalance < HOVERBOARD_CHARGE_COINS) {
+    return { ok: false, error: `חסרים מטבעות! נדרשים ${HOVERBOARD_CHARGE_COINS} מטבעות` };
+  }
+  const updated: PlayerProfile = {
+    ...profile,
+    coinsBalance: profile.coinsBalance - HOVERBOARD_CHARGE_COINS,
+    hoverboards: Math.min(MAX_HOVERBOARDS, current + 1),
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { ok: true, profile: updated };
+}
+
+export function consumeHoverboardCharge(profile: PlayerProfile): PlayerProfile {
+  const current = Math.max(0, profile.hoverboards ?? 0);
+  if (current <= 0) return profile;
+  const updated: PlayerProfile = {
+    ...profile,
+    hoverboards: current - 1,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export function buyHoverboardSkin(
+  profile: PlayerProfile,
+  id: HoverboardId
+): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+  const def = HOVERBOARD_DEFS.find((b) => b.id === id);
+  if (!def) return { ok: false, error: 'גלשן לא נמצא' };
+  const owned = sanitizeOwnedHoverboards(profile.ownedHoverboards);
+  if (def.isDefaultFree || owned.includes(id)) {
+    const nextOwned = owned.includes(id) ? owned : [...owned, id];
+    const updated: PlayerProfile = {
+      ...profile,
+      ownedHoverboards: nextOwned,
+      equippedHoverboard: id,
+      lastUpdated: Date.now(),
+    };
+    saveLocalProfile(updated);
+    void syncProfileToFirestore(updated);
+    return { ok: true, profile: updated };
+  }
+  if (def.priceFish && def.priceFish > 0) {
+    const fish = Math.max(0, profile.fishBalance ?? 0);
+    if (fish < def.priceFish) {
+      return { ok: false, error: `חסרים דגים! נדרשים ${def.priceFish} דגים` };
+    }
+    const updated: PlayerProfile = {
+      ...profile,
+      fishBalance: fish - def.priceFish,
+      ownedHoverboards: [...owned, id],
+      equippedHoverboard: id,
+      lastUpdated: Date.now(),
+    };
+    saveLocalProfile(updated);
+    void syncProfileToFirestore(updated);
+    return { ok: true, profile: updated };
+  }
+  const priceCoins = def.priceCoins ?? 0;
+  if (profile.coinsBalance < priceCoins) {
+    return { ok: false, error: `חסרים מטבעות! נדרשים ${priceCoins} מטבעות` };
+  }
+  const updated: PlayerProfile = {
+    ...profile,
+    coinsBalance: profile.coinsBalance - priceCoins,
+    ownedHoverboards: [...owned, id],
+    equippedHoverboard: id,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { ok: true, profile: updated };
+}
+
+export function equipHoverboardSkin(profile: PlayerProfile, id: HoverboardId): PlayerProfile {
+  const owned = sanitizeOwnedHoverboards(profile.ownedHoverboards);
+  if (!owned.includes(id)) return profile;
+  const updated: PlayerProfile = {
+    ...profile,
+    equippedHoverboard: id,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export function collectWordHuntLetter(
+  profile: PlayerProfile,
+  slotIndex: number
+): {
+  profile: PlayerProfile;
+  completedNow: boolean;
+  reward?: { coins: number; fish: number; bonusToken: boolean; streakDays: number };
+} {
+  const wh = ensureTodayWordHunt(profile.wordHuntState);
+  if (slotIndex < 0 || slotIndex >= wh.collectedSlots.length) {
+    return { profile, completedNow: false };
+  }
+  const nextSlots = [...wh.collectedSlots];
+  nextSlots[slotIndex] = true;
+  const allCollected = nextSlots.every(Boolean);
+  let completedNow = false;
+  let nextStreak = wh.streakDays;
+  let nextCompletedToday = wh.completedToday;
+  let nextLastCompleted = wh.lastCompletedDate;
+  let reward: { coins: number; fish: number; bonusToken: boolean; streakDays: number } | undefined;
+  let nextCoins = profile.coinsBalance;
+  let nextFish = Math.max(0, profile.fishBalance ?? 0);
+  let nextTokens = Math.max(0, profile.reviveTokens ?? 0);
+
+  if (allCollected && !wh.completedToday) {
+    completedNow = true;
+    nextCompletedToday = true;
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+    nextStreak = wh.lastCompletedDate === yKey ? wh.streakDays + 1 : 1;
+    nextLastCompleted = wh.dateKey;
+    const r = getWordHuntStreakReward(nextStreak);
+    nextCoins += r.coins;
+    nextFish += r.fish;
+    if (r.bonusToken) nextTokens = Math.min(MAX_HOVERBOARDS, nextTokens + 1);
+    reward = { ...r, streakDays: nextStreak };
+  }
+
+  const updated: PlayerProfile = {
+    ...profile,
+    coinsBalance: nextCoins,
+    fishBalance: nextFish,
+    reviveTokens: nextTokens,
+    wordHuntState: {
+      ...wh,
+      collectedSlots: nextSlots,
+      completedToday: nextCompletedToday,
+      streakDays: nextStreak,
+      lastCompletedDate: nextLastCompleted,
+    },
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { profile: updated, completedNow, reward };
+}
+
+export function toggleShuffleLoadout(profile: PlayerProfile): PlayerProfile {
+  const updated: PlayerProfile = {
+    ...profile,
+    shuffleLoadout: !profile.shuffleLoadout,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
+export function pickShuffledLoadout(profile: PlayerProfile): PlayerProfile {
+  if (!profile.shuffleLoadout) return profile;
+  const pickOne = <T,>(arr: T[]): T | undefined =>
+    arr.length > 0 ? arr[Math.floor(Math.random() * arr.length)] : undefined;
+
+  const ownedSkins = profile.ownedItems.filter((id) => getShopItem(id)?.slot === 'skin');
+  if (!ownedSkins.includes(DEFAULT_SKIN_ID)) ownedSkins.push(DEFAULT_SKIN_ID);
+  const ownedTrails = profile.ownedItems.filter((id) => getShopItem(id)?.slot === 'trail');
+  const ownedWorlds = sanitizeOwnedWorlds(profile.ownedWorlds);
+  const ownedBoards = sanitizeOwnedHoverboards(profile.ownedHoverboards);
+
+  const nextSkin = pickOne(ownedSkins) ?? profile.equipped.skin ?? DEFAULT_SKIN_ID;
+  const nextTrail = ownedTrails.length > 0 ? pickOne(ownedTrails) : profile.equipped.trail;
+  const nextWorld = pickOne(ownedWorlds) ?? profile.equippedWorld ?? DEFAULT_WORLD_ID;
+  const nextBoard = pickOne(ownedBoards) ?? profile.equippedHoverboard ?? DEFAULT_HOVERBOARD_ID;
+
+  const updated: PlayerProfile = {
+    ...profile,
+    equipped: {
+      ...profile.equipped,
+      skin: nextSkin,
+      ...(nextTrail ? { trail: nextTrail } : {}),
+    },
+    equippedWorld: nextWorld,
+    equippedHoverboard: nextBoard,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  return updated;
 }
 
 export function openMysteryChest(profile: PlayerProfile): {
