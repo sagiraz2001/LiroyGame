@@ -25,6 +25,7 @@ interface StartScreenProps {
   isLandscape: boolean;
   isOffline?: boolean;
   hasClaimableMissions: boolean;
+  claimableMissionsCount?: number;
   canClaimDaily: boolean;
   pendingChests: number;
   showInstallHint: boolean;
@@ -54,6 +55,7 @@ export function StartScreen({
   isLandscape,
   isOffline = false,
   hasClaimableMissions,
+  claimableMissionsCount = 0,
   canClaimDaily,
   pendingChests,
   showInstallHint,
@@ -291,7 +293,17 @@ export function StartScreen({
           >
             <TargetIcon />
             <span>משימות</span>
-            {hasClaimableMissions && <span className="dock-notify-dot" aria-label="יש פרס לאיסוף" />}
+            {claimableMissionsCount > 0 ? (
+              <span
+                className="dock-notify-count tabular-nums"
+                id="missions-claim-count"
+                aria-label={`${claimableMissionsCount} פרסים לאיסוף`}
+              >
+                {claimableMissionsCount > 9 ? '9+' : claimableMissionsCount}
+              </span>
+            ) : (
+              hasClaimableMissions && <span className="dock-notify-dot" aria-label="יש פרס לאיסוף" />
+            )}
           </button>
 
           <button

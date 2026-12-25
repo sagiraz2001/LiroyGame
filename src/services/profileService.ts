@@ -38,6 +38,12 @@ import {
   type PlayerProfile,
   type RunStats,
 } from '../game/types';
+import {
+  DEFAULT_WORLD_ID,
+  getWorldDef,
+  isWorldId,
+  type WorldId,
+} from '../game/worlds';
 import { auth, db, googleProvider, isFirebaseConfigured } from '../firebase';
 import {
   applyRunToMissions,
@@ -347,6 +353,8 @@ export function createGuestProfile(): PlayerProfile {
     xp: 0,
     ownedItems: [DEFAULT_TRACK_ID, DEFAULT_SKIN_ID],
     equipped: { skin: DEFAULT_SKIN_ID, music: DEFAULT_TRACK_ID },
+    ownedWorlds: [DEFAULT_WORLD_ID],
+    equippedWorld: DEFAULT_WORLD_ID,
     upgrades: {},
     dailyMissions: ensureTodayMissions(),
     weeklyMissions: ensureCurrentWeeklyMissions(),
@@ -363,6 +371,25 @@ export function createGuestProfile(): PlayerProfile {
     friends: [],
     lastUpdated: Date.now(),
   };
+}
+
+function sanitizeOwnedWorlds(raw: unknown): WorldId[] {
+  const set = new Set<WorldId>([DEFAULT_WORLD_ID]);
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && isWorldId(item)) {
+        set.add(item);
+      }
+    }
+  }
+  return Array.from(set);
+}
+
+function sanitizeEquippedWorld(raw: unknown, owned: WorldId[]): WorldId {
+  if (typeof raw === 'string' && isWorldId(raw) && owned.includes(raw)) {
+    return raw;
+  }
+  return DEFAULT_WORLD_ID;
 }
 
 function sanitizeEquipped(raw: unknown): EquippedGear {
@@ -464,6 +491,11 @@ export function loadLocalProfile(): PlayerProfile {
       equippedTitle: typeof parsed.equippedTitle === 'string' ? parsed.equippedTitle : undefined,
       ownedItems: musicState.ownedItems,
       equipped: musicState.equipped,
+      ownedWorlds: sanitizeOwnedWorlds(parsed.ownedWorlds),
+      equippedWorld: sanitizeEquippedWorld(
+        parsed.equippedWorld,
+        sanitizeOwnedWorlds(parsed.ownedWorlds)
+      ),
       upgrades: sanitizeUpgrades(parsed.upgrades),
       dailyMissions: ensureTodayMissions(parsed.dailyMissions),
       weeklyMissions: ensureCurrentWeeklyMissions(parsed.weeklyMissions),
@@ -582,6 +614,8 @@ export async function syncProfileToFirestore(profile: PlayerProfile): Promise<vo
         equippedTitle: profile.equippedTitle ?? null,
         ownedItems: profile.ownedItems,
         equippedItems: profile.equipped,
+        ownedWorlds: sanitizeOwnedWorlds(profile.ownedWorlds),
+        equippedWorld: profile.equippedWorld ?? DEFAULT_WORLD_ID,
         upgrades: profile.upgrades,
         dailyMissions: profile.dailyMissions,
         weeklyMissions: profile.weeklyMissions ?? null,
@@ -816,6 +850,17 @@ async function mergeSignedInUser(user: User): Promise<PlayerProfile> {
           local.equippedTitle,
         ownedItems: mergedMusic.ownedItems,
         equipped: mergedMusic.equipped,
+        ownedWorlds: sanitizeOwnedWorlds([
+          ...(Array.isArray(remote.ownedWorlds) ? remote.ownedWorlds : []),
+          ...(local.ownedWorlds ?? []),
+        ]),
+        equippedWorld: sanitizeEquippedWorld(
+          remote.equippedWorld ?? local.equippedWorld,
+          sanitizeOwnedWorlds([
+            ...(Array.isArray(remote.ownedWorlds) ? remote.ownedWorlds : []),
+            ...(local.ownedWorlds ?? []),
+          ])
+        ),
         upgrades: mergeUpgradeLevels(local.upgrades, sanitizeUpgrades(remote.upgrades)),
         dailyMissions: mergedMissions,
         weeklyMissions: mergedWeekly,
@@ -1431,6 +1476,47 @@ export function equipProfileTitle(profile: PlayerProfile, title?: string): Playe
   return updated;
 }
 
+export function purchaseWorld(
+  profile: PlayerProfile,
+  worldId: WorldId
+): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+  const def = getWorldDef(worldId);
+  const owned = sanitizeOwnedWorlds(profile.ownedWorlds);
+  if (owned.includes(def.id)) {
+    return { ok: true, profile: equipWorld(profile, def.id) };
+  }
+  if (profile.coinsBalance < def.price) {
+    return {
+      ok: false,
+      error: `חסרים ${(def.price - profile.coinsBalance).toLocaleString('he-IL')} מטבעות`,
+    };
+  }
+  const updated: PlayerProfile = {
+    ...profile,
+    coinsBalance: profile.coinsBalance - def.price,
+    ownedWorlds: [...owned, def.id],
+    equippedWorld: def.id,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return { ok: true, profile: updated };
+}
+
+export function equipWorld(profile: PlayerProfile, worldId: WorldId): PlayerProfile {
+  const owned = sanitizeOwnedWorlds(profile.ownedWorlds);
+  const target = owned.includes(worldId) ? worldId : DEFAULT_WORLD_ID;
+  const updated: PlayerProfile = {
+    ...profile,
+    ownedWorlds: owned,
+    equippedWorld: target,
+    lastUpdated: Date.now(),
+  };
+  saveLocalProfile(updated);
+  void syncProfileToFirestore(updated);
+  return updated;
+}
+
 export function toggleGhostRival(profile: PlayerProfile): PlayerProfile {
   const updated: PlayerProfile = {
     ...profile,
@@ -1784,3 +1870,167 @@ export async function fetchLeaderboard(profile: PlayerProfile): Promise<FriendLe
   entries.sort((a, b) => b.highScore - a.highScore || b.bestDistance - a.bestDistance);
   return entries;
 }
+
+export interface GlobalRankSummary {
+  rank: number;
+  totalPlayers: number;
+  topPercent: number;
+  isLeader: boolean;
+  isGuestFallback: boolean;
+  isCachedOffline: boolean;
+  nextRival?: {
+    username: string;
+    displayName: string;
+    pointsNeeded: number;
+  };
+  leaderGap: number;
+  leaderScore: number;
+  fetchedAt: number;
+}
+
+const GLOBAL_RANK_CACHE_KEY = 'liroy_global_rank_cache_v1';
+const GLOBAL_RANK_CACHE_TTL_MS = 60_000;
+
+function readCachedGlobalRank(): GlobalRankSummary | null {
+  try {
+    const raw = localStorage.getItem(GLOBAL_RANK_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as GlobalRankSummary;
+    if (typeof parsed.rank === 'number' && typeof parsed.totalPlayers === 'number') {
+      return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function writeCachedGlobalRank(summary: GlobalRankSummary): void {
+  try {
+    localStorage.setItem(GLOBAL_RANK_CACHE_KEY, JSON.stringify(summary));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function buildRankSummary(
+  profile: PlayerProfile,
+  rows: Array<{ uid: string; username: string; displayName: string; highScore: number; bestDistance: number }>,
+  isGuestFallback: boolean,
+  isCachedOffline: boolean
+): GlobalRankSummary {
+  const map = new Map<
+    string,
+    { uid: string; username: string; displayName: string; highScore: number; bestDistance: number }
+  >();
+  for (const r of rows) {
+    map.set(r.uid, r);
+  }
+  map.set(profile.uid, {
+    uid: profile.uid,
+    username: profile.username,
+    displayName: profile.displayName,
+    highScore: profile.highScore,
+    bestDistance: profile.bestDistance,
+  });
+
+  const sorted = Array.from(map.values()).sort(
+    (a, b) => b.highScore - a.highScore || b.bestDistance - a.bestDistance
+  );
+  const myIndex = Math.max(
+    0,
+    sorted.findIndex((r) => r.uid === profile.uid)
+  );
+  const rank = myIndex + 1;
+  const totalPlayers = Math.max(1, sorted.length);
+  const topPercent = Math.max(1, Math.min(100, Math.ceil((rank / totalPlayers) * 100)));
+  const leader = sorted[0];
+  const above = myIndex > 0 ? sorted[myIndex - 1] : undefined;
+
+  return {
+    rank,
+    totalPlayers,
+    topPercent,
+    isLeader: rank === 1,
+    isGuestFallback,
+    isCachedOffline,
+    nextRival: above
+      ? {
+          username: above.username,
+          displayName: above.displayName,
+          pointsNeeded: Math.max(1, above.highScore - profile.highScore + 1),
+        }
+      : undefined,
+    leaderGap: leader ? Math.max(0, leader.highScore - profile.highScore) : 0,
+    leaderScore: leader ? leader.highScore : profile.highScore,
+    fetchedAt: Date.now(),
+  };
+}
+
+export async function fetchGlobalAllTimeRank(profile: PlayerProfile): Promise<GlobalRankSummary> {
+  const cached = readCachedGlobalRank();
+  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+
+  if (
+    cached &&
+    !cached.isGuestFallback &&
+    Date.now() - cached.fetchedAt < GLOBAL_RANK_CACHE_TTL_MS &&
+    cached.leaderScore >= profile.highScore
+  ) {
+    return cached;
+  }
+
+  if (!profile.isGuest && isFirebaseConfigured && isOnline && auth.currentUser) {
+    try {
+      const snap = await getDocs(query(collection(db, 'users'), limit(250)));
+      const rows: Array<{
+        uid: string;
+        username: string;
+        displayName: string;
+        highScore: number;
+        bestDistance: number;
+      }> = [];
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as Partial<PlayerProfile>;
+        rows.push({
+          uid: docSnap.id,
+          username: typeof data.username === 'string' ? data.username : 'player',
+          displayName: typeof data.displayName === 'string' ? data.displayName : 'שחקן',
+          highScore: Math.max(0, Number(data.highScore || 0)),
+          bestDistance: Math.max(0, Number(data.bestDistance || 0)),
+        });
+      });
+      if (rows.length > 0) {
+        const summary = buildRankSummary(profile, rows, false, false);
+        writeCachedGlobalRank(summary);
+        return summary;
+      }
+    } catch {
+      // Fall back gracefully to cached/local ranking on offline or network error
+    }
+  }
+
+  if (cached && !isOnline) {
+    return { ...cached, isCachedOffline: true };
+  }
+
+  const fallbackRows = [
+    ...loadLocalCustomFriends().map((f) => ({
+      uid: f.uid,
+      username: f.username,
+      displayName: f.displayName,
+      highScore: f.highScore,
+      bestDistance: f.bestDistance,
+    })),
+    ...SAMPLE_PIER_RIVALS.map((r) => ({
+      uid: r.uid,
+      username: r.username,
+      displayName: r.displayName,
+      highScore: r.highScore,
+      bestDistance: r.bestDistance,
+    })),
+  ];
+
+  return buildRankSummary(profile, fallbackRows, true, !isOnline);
+}
+

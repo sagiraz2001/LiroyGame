@@ -1,1 +1,10 @@
-{}
+{
+  "available": {},
+  "expectedFiles": {
+    "leroy-theme": "/audio/hummus-bananas.mp3",
+    "hummus-song": "/audio/king-of-hummus.mp3",
+    "fishing-song": "/audio/hummus-trance.mp3",
+    "banana-song": "/audio/cyber-eggplant.mp3",
+    "beans-song": "/audio/bean-disco.mp3"
+  }
+}

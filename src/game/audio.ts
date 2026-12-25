@@ -514,17 +514,28 @@ export class SoundEngine {
       // Cloudflare Workers SPA fallback guard: never parse HTML as manifest JSON
       if (!res.ok || !contentType.includes('json')) return;
       const data = (await res.json()) as Record<string, unknown>;
-      for (const [key, val] of Object.entries(data)) {
+      const entries =
+        data.available && typeof data.available === 'object'
+          ? (data.available as Record<string, unknown>)
+          : data;
+      for (const [key, val] of Object.entries(entries)) {
         if (typeof val === 'string' && val.trim()) {
-          this.customTrackMap[key as MusicTrackId] = val.startsWith('/') ? val : `/audio/${val}`;
+          const url = val.startsWith('/') ? val : `/audio/${val}`;
+          this.customTrackMap[key as MusicTrackId] = url;
         }
       }
       if (this.customTrackMap[this.activeTrackId]) {
         this.customAudioUrl = this.customTrackMap[this.activeTrackId] ?? null;
       }
+      this.notifyStateListeners();
     } catch {
       // Fallback seamlessly to procedural Web Audio music
     }
+  }
+
+  public hasVocalTrack(trackId: MusicTrackId): boolean {
+    const url = this.customTrackMap[trackId];
+    return Boolean(url && !this.failedCustomUrls.has(url));
   }
 
   public setOwnedTracks(tracks: MusicTrackId[]): void {

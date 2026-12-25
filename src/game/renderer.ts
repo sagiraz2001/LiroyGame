@@ -1,5 +1,13 @@
 import { drawAnimatedLeroy } from './animation';
 import { GameAssets } from './assets';
+import {
+  OBSTACLE_FULL_HEIGHT,
+  OBSTACLE_HIGH_BEAM_TOP,
+  OBSTACLE_HIGH_CLEARANCE_BOTTOM,
+  OBSTACLE_LOW_HEIGHT,
+  OBSTACLE_RAMP_HEIGHT,
+  PLAYER_STAND_HEIGHT,
+} from './physicsConstants';
 import { EquippedGear } from './shopCatalog';
 import {
   CameraZoomMode,
@@ -13,6 +21,12 @@ import {
   SceneryBuoy,
   SeagullEntity,
 } from './types';
+import {
+  DEFAULT_WORLD_ID,
+  evaluateWorldLighting,
+  InterpolatedWorldLighting,
+  WorldId,
+} from './worlds';
 
 export interface Projection {
   width: number;
@@ -160,113 +174,7 @@ export interface RenderState {
   seagulls: SeagullEntity[];
   buoys: SceneryBuoy[];
   isTitleDemo: boolean;
-}
-
-interface EnvTheme {
-  skyTop: string;
-  skyMid: string;
-  skyLow: string;
-  skyHorizon: string;
-  oceanTop: string;
-  oceanMid: string;
-  oceanBottom: string;
-  sunColor: string;
-  sunYFactor: number;
-  nightFactor: number; // 0 in day/sunset, 0..1 in neon night
-  sunsetFactor: number;
-  stormFactor: number;
-  islandColorA: string;
-  islandColorB: string;
-}
-
-function lerpNum(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function lerpHex(hexA: string, hexB: string, t: number): string {
-  const a = parseInt(hexA.slice(1), 16);
-  const b = parseInt(hexB.slice(1), 16);
-  const r = Math.round(lerpNum((a >> 16) & 255, (b >> 16) & 255, t));
-  const g = Math.round(lerpNum((a >> 8) & 255, (b >> 8) & 255, t));
-  const bl = Math.round(lerpNum(a & 255, b & 255, t));
-  return `rgb(${r}, ${g}, ${bl})`;
-}
-
-function computeEnvTheme(distance: number, isTitleDemo: boolean): EnvTheme {
-  if (isTitleDemo || distance < 240) {
-    return {
-      skyTop: '#0284c7',
-      skyMid: '#38bdf8',
-      skyLow: '#bae6fd',
-      skyHorizon: '#fef9c3',
-      oceanTop: '#0ea5e9',
-      oceanMid: '#0284c7',
-      oceanBottom: '#0c4a6e',
-      sunColor: '#fef08a',
-      sunYFactor: 0.38,
-      nightFactor: 0,
-      sunsetFactor: 0,
-      stormFactor: 0,
-      islandColorA: '#22a06b',
-      islandColorB: '#15803d',
-    };
-  }
-  if (distance < 520) {
-    const t = Math.min(1, (distance - 240) / 120);
-    return {
-      skyTop: lerpHex('#0284c7', '#3b0764', t),
-      skyMid: lerpHex('#38bdf8', '#db2777', t),
-      skyLow: lerpHex('#bae6fd', '#fb923c', t),
-      skyHorizon: lerpHex('#fef9c3', '#fde047', t),
-      oceanTop: lerpHex('#0ea5e9', '#ea580c', t),
-      oceanMid: lerpHex('#0284c7', '#0e7490', t),
-      oceanBottom: lerpHex('#0c4a6e', '#1e1b4b', t),
-      sunColor: lerpHex('#fef08a', '#fb923c', t),
-      sunYFactor: lerpNum(0.38, 0.82, t),
-      nightFactor: 0,
-      sunsetFactor: t,
-      stormFactor: 0,
-      islandColorA: lerpHex('#22a06b', '#4c1d95', t),
-      islandColorB: lerpHex('#15803d', '#312e81', t),
-    };
-  }
-  if (distance < 850) {
-    const t = Math.min(1, (distance - 520) / 140);
-    return {
-      skyTop: lerpHex('#3b0764', '#020617', t),
-      skyMid: lerpHex('#db2777', '#0f172a', t),
-      skyLow: lerpHex('#fb923c', '#1e1b4b', t),
-      skyHorizon: lerpHex('#fde047', '#0891b2', t),
-      oceanTop: lerpHex('#ea580c', '#082f49', t),
-      oceanMid: lerpHex('#0e7490', '#0c4a6e', t),
-      oceanBottom: lerpHex('#1e1b4b', '#020617', t),
-      sunColor: lerpHex('#fb923c', '#e0f2fe', t),
-      sunYFactor: lerpNum(0.82, 0.34, t),
-      nightFactor: t,
-      sunsetFactor: 1 - t,
-      stormFactor: 0,
-      islandColorA: lerpHex('#4c1d95', '#0f172a', t),
-      islandColorB: lerpHex('#312e81', '#020617', t),
-    };
-  }
-  // Electric Sea Storm (850m+)
-  const t = Math.min(1, (distance - 850) / 120);
-  return {
-    skyTop: lerpHex('#020617', '#0a0f29', t),
-    skyMid: lerpHex('#0f172a', '#1e1b4b', t),
-    skyLow: lerpHex('#1e1b4b', '#0e7490', t),
-    skyHorizon: lerpHex('#0891b2', '#22d3ee', t),
-    oceanTop: lerpHex('#082f49', '#0369a1', t),
-    oceanMid: lerpHex('#0c4a6e', '#075985', t),
-    oceanBottom: '#020617',
-    sunColor: '#67e8f9',
-    sunYFactor: 0.34,
-    nightFactor: 1,
-    sunsetFactor: 0,
-    stormFactor: t,
-    islandColorA: '#0f172a',
-    islandColorB: '#020617',
-  };
+  worldId?: WorldId;
 }
 
 const COLLECTIBLE_GLOW: Record<RunCollectibleKind, string> = {
@@ -296,7 +204,11 @@ export function renderGame(
     state.cameraZoom ?? 'compact',
     state.cameraPanX ?? 0
   );
-  const env = computeEnvTheme(distance, state.isTitleDemo);
+  const lighting = evaluateWorldLighting(
+    state.worldId ?? DEFAULT_WORLD_ID,
+    distance,
+    Boolean(state.isTitleDemo)
+  );
 
   const pierSway = state.isTitleDemo
     ? Math.sin(time * 1.4) * 1.1
@@ -305,13 +217,13 @@ export function renderGame(
   ctx.save();
   ctx.translate(state.shakeX, state.shakeY);
 
-  // 1. Sky, Sun/Moon, Stars, Clouds, Islands, Seagulls
-  drawSkyAndHorizon(ctx, proj, state, env);
+  // 1. Sky, Sun/Moon, Stars/Aurora, Clouds, World Skyline, Seagulls
+  drawSkyAndHorizon(ctx, proj, state, lighting);
 
   // 2. Sparkling Ocean & Water Ripples & Buoys
-  drawOceanAndWaves(ctx, proj, time, distance, state.buoys, env);
+  drawOceanAndWaves(ctx, proj, time, distance, state.buoys, lighting);
 
-  // 3. Wooden Fishing Pier Track & Posts (with Neon Night lights & beat pulse!)
+  // 3. Wooden Fishing Pier Track & Posts (with dynamic Night LED railings & beat pulse!)
   const beatPulse = state.beatPulse ?? 0;
   ctx.save();
   ctx.translate(pierSway, 0);
@@ -322,7 +234,7 @@ export function renderGame(
     time,
     player.turboTimer > 0,
     feverActive || Boolean(state.goldenRushActive),
-    env,
+    lighting,
     beatPulse
   );
 
@@ -347,7 +259,7 @@ export function renderGame(
     if (c.collected || c.z > proj.zMax || c.z < -6) continue;
     drawList.push({
       z: c.z,
-      draw: () => drawCollectible(ctx, proj, assets, c, time, player),
+      draw: () => drawCollectible(ctx, proj, assets, c, time, player, lighting.nightFactor),
     });
   }
 
@@ -356,7 +268,7 @@ export function renderGame(
     if (o.smashed && o.smashTime > 0.65) continue;
     drawList.push({
       z: o.z,
-      draw: () => drawObstacle(ctx, proj, o, time),
+      draw: () => drawObstacle(ctx, proj, o, time, lighting.nightFactor),
     });
   }
 
@@ -383,10 +295,9 @@ export function renderGame(
       const foot = project(proj, player.laneX, 0, player.y);
       let drawGroundY = ground.y;
       let drawFootY = foot.y;
-      let baseHeight = proj.isLandscape
-        ? Math.min(proj.height * 0.34, Math.max(proj.height * 0.24, ground.laneWidth * 1.12))
-        : Math.min(proj.height * 0.255, Math.max(proj.height * 0.215, ground.laneWidth * 1.48));
-      let drawScale = Math.max(0.65, baseHeight / 215);
+      // Single Source of Truth: Leroy standing height = PLAYER_STAND_HEIGHT (1.35) * worldHeightUnit
+      let baseHeight = PLAYER_STAND_HEIGHT * proj.worldHeightUnit * ground.scale;
+      let drawScale = Math.max(0.65, baseHeight / 195);
 
       if (state.isTitleDemo) {
         // Showcase framing: keep Leroy 100% centered and unobstructed ABOVE the bottom CTA & dock
@@ -397,7 +308,7 @@ export function renderGame(
         baseHeight = proj.isLandscape
           ? Math.min(proj.width * 0.23, proj.height * 0.38)
           : Math.min(proj.width * 0.44, proj.height * 0.26);
-        drawScale = Math.max(0.65, baseHeight / 215);
+        drawScale = Math.max(0.65, baseHeight / 195);
       }
 
       drawAnimatedLeroy(
@@ -476,88 +387,136 @@ function drawSkyAndHorizon(
   ctx: CanvasRenderingContext2D,
   proj: Projection,
   state: RenderState,
-  env: EnvTheme
+  lighting: InterpolatedWorldLighting
 ): void {
   const { width, yHorizon, isLandscape } = proj;
   const { time } = state;
 
   const skyGrad = ctx.createLinearGradient(0, 0, 0, yHorizon + 14);
-  skyGrad.addColorStop(0, env.skyTop);
-  skyGrad.addColorStop(0.52, env.skyMid);
-  skyGrad.addColorStop(0.86, env.skyLow);
-  skyGrad.addColorStop(1, env.skyHorizon);
+  skyGrad.addColorStop(0, lighting.skyTop);
+  skyGrad.addColorStop(0.55, lighting.skyMid);
+  skyGrad.addColorStop(1, lighting.skyHorizon);
   ctx.fillStyle = skyGrad;
   ctx.fillRect(-30, -30, width + 60, yHorizon + 56);
 
-  // Subtle aurora / atmospheric ribbon at night
-  if (env.nightFactor > 0.12) {
+  // Night stars & Aurora Borealis ribbons
+  if (lighting.nightFactor > 0.14) {
     ctx.save();
-    const aurora = ctx.createLinearGradient(0, yHorizon * 0.18, width, yHorizon * 0.72);
-    aurora.addColorStop(0, 'rgba(0, 212, 255, 0)');
-    aurora.addColorStop(0.35, `rgba(0, 212, 255, ${(env.nightFactor * 0.14).toFixed(2)})`);
-    aurora.addColorStop(0.68, `rgba(255, 184, 0, ${(env.nightFactor * 0.08).toFixed(2)})`);
+    const isAuroraWorld = lighting.worldId === 'aurora';
+    const ribbonAlpha = isAuroraWorld ? lighting.nightFactor * 0.42 : lighting.nightFactor * 0.16;
+
+    const aurora = ctx.createLinearGradient(0, yHorizon * 0.14, width, yHorizon * 0.72);
+    aurora.addColorStop(0, 'rgba(52, 211, 153, 0)');
+    aurora.addColorStop(0.28, `rgba(52, 211, 153, ${ribbonAlpha.toFixed(2)})`);
+    aurora.addColorStop(0.58, `rgba(0, 212, 255, ${(ribbonAlpha * 0.92).toFixed(2)})`);
+    aurora.addColorStop(0.82, isAuroraWorld ? `rgba(16, 185, 129, ${(ribbonAlpha * 0.75).toFixed(2)})` : `rgba(255, 184, 0, ${(ribbonAlpha * 0.5).toFixed(2)})`);
     aurora.addColorStop(1, 'rgba(0, 212, 255, 0)');
     ctx.fillStyle = aurora;
     ctx.beginPath();
-    ctx.moveTo(0, yHorizon * 0.55);
-    ctx.quadraticCurveTo(width * 0.35, yHorizon * (0.2 + Math.sin(time * 0.4) * 0.06), width * 0.7, yHorizon * 0.42);
-    ctx.lineTo(width, yHorizon * 0.28);
-    ctx.lineTo(width, yHorizon * 0.75);
-    ctx.lineTo(0, yHorizon * 0.78);
+    ctx.moveTo(0, yHorizon * 0.58);
+    ctx.quadraticCurveTo(
+      width * 0.34,
+      yHorizon * (0.16 + Math.sin(time * 0.55) * 0.08),
+      width * 0.68,
+      yHorizon * (0.4 + Math.cos(time * 0.45) * 0.07)
+    );
+    ctx.lineTo(width, yHorizon * 0.24);
+    ctx.lineTo(width, yHorizon * 0.78);
+    ctx.lineTo(0, yHorizon * 0.8);
     ctx.closePath();
     ctx.fill();
 
-    for (let i = 0; i < 24; i++) {
-      const sx = ((i * 97 + 31) % 100) * 0.01 * width;
-      const sy = ((i * 53 + 11) % 80) * 0.01 * yHorizon;
-      const twinkle = 0.3 + Math.abs(Math.sin(time * 2.2 + i * 1.7)) * 0.7;
-      ctx.fillStyle = `rgba(224, 242, 254, ${(env.nightFactor * twinkle).toFixed(2)})`;
+    if (isAuroraWorld) {
+      const aurora2 = ctx.createLinearGradient(width * 0.1, yHorizon * 0.08, width * 0.9, yHorizon * 0.58);
+      aurora2.addColorStop(0, 'rgba(0, 212, 255, 0)');
+      aurora2.addColorStop(0.45, `rgba(110, 231, 183, ${(lighting.nightFactor * 0.26).toFixed(2)})`);
+      aurora2.addColorStop(1, 'rgba(0, 212, 255, 0)');
+      ctx.fillStyle = aurora2;
       ctx.beginPath();
-      ctx.arc(sx, sy, i % 3 === 0 ? 1.9 : 1.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  const sunX = width * (isLandscape ? 0.18 : 0.22);
-  const sunY = yHorizon * env.sunYFactor;
-  const sunR = Math.min(width, proj.height) * 0.08;
-
-  // Volumetric sun rays (morning / golden hour)
-  if (env.nightFactor < 0.75) {
-    ctx.save();
-    ctx.globalAlpha = (1 - env.nightFactor) * 0.85;
-    ctx.translate(sunX, sunY);
-    ctx.rotate(time * 0.05);
-    ctx.fillStyle = env.sunsetFactor > 0.3 ? 'rgba(255, 184, 0, 0.12)' : 'rgba(254, 249, 195, 0.13)';
-    for (let i = 0; i < 8; i++) {
-      ctx.rotate((Math.PI * 2) / 8);
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(-sunR * 0.28, -sunR * 4.8);
-      ctx.lineTo(sunR * 0.28, -sunR * 4.8);
+      ctx.moveTo(0, yHorizon * 0.34);
+      ctx.quadraticCurveTo(
+        width * 0.5,
+        yHorizon * (0.08 + Math.cos(time * 0.6) * 0.06),
+        width,
+        yHorizon * 0.38
+      );
+      ctx.lineTo(width, yHorizon * 0.56);
+      ctx.lineTo(0, yHorizon * 0.54);
       ctx.closePath();
       ctx.fill();
     }
+
+    for (let i = 0; i < 28; i++) {
+      const sx = ((i * 97 + 31) % 100) * 0.01 * width;
+      const sy = ((i * 53 + 11) % 82) * 0.01 * yHorizon;
+      const twinkle = 0.28 + Math.abs(Math.sin(time * 2.2 + i * 1.7)) * 0.72;
+      ctx.fillStyle = `rgba(224, 242, 254, ${(lighting.nightFactor * twinkle).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, i % 3 === 0 ? 1.9 : 1.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
-  const sunGlow = ctx.createRadialGradient(sunX, sunY, sunR * 0.2, sunX, sunY, sunR * 2.6);
-  sunGlow.addColorStop(0, env.nightFactor > 0.5 ? 'rgba(186, 230, 253, 0.85)' : 'rgba(254, 240, 138, 0.95)');
-  sunGlow.addColorStop(0.42, env.nightFactor > 0.5 ? 'rgba(0, 212, 255, 0.32)' : 'rgba(255, 184, 0, 0.36)');
-  sunGlow.addColorStop(1, 'rgba(255, 184, 0, 0)');
-  ctx.fillStyle = sunGlow;
-  ctx.beginPath();
-  ctx.arc(sunX, sunY, sunR * 2.6, 0, Math.PI * 2);
-  ctx.fill();
+  // Sun & Moon smooth orbital arc
+  const bodyR = Math.min(width, proj.height) * 0.078;
+  if (lighting.sunElevation > 0.02) {
+    const sunX = width * (0.14 + lighting.sunArcT * 0.72);
+    const sunY = yHorizon * (0.94 - lighting.sunElevation * 0.68);
 
-  ctx.fillStyle = env.sunColor;
-  ctx.beginPath();
-  ctx.arc(sunX, sunY, sunR * 0.68, 0, Math.PI * 2);
-  ctx.fill();
+    if (lighting.nightFactor < 0.75) {
+      ctx.save();
+      ctx.globalAlpha = (1 - lighting.nightFactor) * 0.85 * lighting.sunElevation;
+      ctx.translate(sunX, sunY);
+      ctx.rotate(time * 0.05);
+      ctx.fillStyle = lighting.duskFactor > 0.3 ? 'rgba(255, 184, 0, 0.13)' : 'rgba(254, 249, 195, 0.14)';
+      for (let i = 0; i < 8; i++) {
+        ctx.rotate((Math.PI * 2) / 8);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-bodyR * 0.28, -bodyR * 4.6);
+        ctx.lineTo(bodyR * 0.28, -bodyR * 4.6);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
-  // Layered stylized atmospheric clouds (sleek flat-bottomed coastal silhouettes)
-  const cloudAlpha = Math.max(0.2, 0.72 - env.nightFactor * 0.5);
+    const sunGlow = ctx.createRadialGradient(sunX, sunY, bodyR * 0.2, sunX, sunY, bodyR * 2.6);
+    sunGlow.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
+    sunGlow.addColorStop(0.45, lighting.duskFactor > 0.3 ? 'rgba(255, 146, 48, 0.36)' : 'rgba(255, 184, 0, 0.28)');
+    sunGlow.addColorStop(1, 'rgba(255, 184, 0, 0)');
+    ctx.fillStyle = sunGlow;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, bodyR * 2.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = lighting.sunColor;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, bodyR * 0.68, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (lighting.moonElevation > 0.04) {
+    const moonX = width * (isLandscape ? 0.2 : 0.24);
+    const moonY = yHorizon * (0.86 - lighting.moonElevation * 0.56);
+    const moonGlow = ctx.createRadialGradient(moonX, moonY, bodyR * 0.15, moonX, moonY, bodyR * 2.4);
+    moonGlow.addColorStop(0, `rgba(224, 242, 254, ${(0.88 * lighting.moonElevation).toFixed(2)})`);
+    moonGlow.addColorStop(0.45, `rgba(0, 212, 255, ${(0.28 * lighting.moonElevation).toFixed(2)})`);
+    moonGlow.addColorStop(1, 'rgba(0, 212, 255, 0)');
+    ctx.fillStyle = moonGlow;
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, bodyR * 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#e2f1ff';
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, bodyR * 0.56, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Stylized atmospheric clouds
+  const cloudAlpha = Math.max(0.18, 0.72 - lighting.nightFactor * 0.52);
   for (const cl of state.clouds) {
     const cx = cl.x * width - state.player.laneX * cl.scale * 8;
     const cy = cl.y * proj.height;
@@ -565,7 +524,7 @@ function drawSkyAndHorizon(
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(s, s);
-    ctx.fillStyle = env.sunsetFactor > 0.35
+    ctx.fillStyle = lighting.duskFactor > 0.35
       ? `rgba(254, 215, 170, ${cloudAlpha.toFixed(2)})`
       : `rgba(241, 245, 249, ${cloudAlpha.toFixed(2)})`;
     ctx.beginPath();
@@ -580,133 +539,183 @@ function drawSkyAndHorizon(
     ctx.restore();
   }
 
-  // Distant geometric Mediterranean coastline & marina skyline + palms
+  // World-specific horizon & skyline silhouettes
   const islandShift = -(state.cameraPanX ?? state.player.laneX * 0.22) * 16;
-  drawCoastalRidge(ctx, width * 0.14 + islandShift, yHorizon + 2, width * 0.28, yHorizon * 0.22, env.islandColorA, env.nightFactor);
-  drawCoastalRidge(ctx, width * 0.86 + islandShift, yHorizon + 2, width * 0.30, yHorizon * 0.26, env.islandColorB, env.nightFactor);
+  drawCoastalRidge(ctx, width * 0.14 + islandShift, yHorizon + 2, width * 0.28, yHorizon * 0.22, lighting.skylineFar, lighting.nightFactor, lighting.worldId === 'aurora');
+  drawCoastalRidge(ctx, width * 0.86 + islandShift, yHorizon + 2, width * 0.30, yHorizon * 0.26, lighting.skylineNear, lighting.nightFactor, lighting.worldId === 'aurora');
 
-  // Coastal palm tree silhouettes on the left marina ridge
-  ctx.save();
-  const palmColor = env.nightFactor > 0.35 ? 'rgba(15, 23, 42, 0.9)' : 'rgba(13, 52, 62, 0.65)';
-  ctx.strokeStyle = palmColor;
-  ctx.fillStyle = palmColor;
-  const palms = [
-    [width * 0.08 + islandShift, yHorizon - 4, 22, 1],
-    [width * 0.15 + islandShift, yHorizon - 6, 17, -1],
-    [width * 0.22 + islandShift, yHorizon - 3, 14, 1],
-  ];
-  for (const [px, py, ph, lean] of palms) {
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(px, py);
-    ctx.quadraticCurveTo(px + lean * 4, py - ph * 0.55, px + lean * 6, py - ph);
-    ctx.stroke();
-    const tx = px + lean * 6;
-    const ty = py - ph;
-    for (let f = -2; f <= 2; f++) {
-      const ang = -Math.PI * 0.5 + f * 0.52;
-      ctx.lineWidth = 1.6;
+  // Palms on Mediterranean & Tropical worlds
+  if (lighting.worldId === 'mediterranean' || lighting.worldId === 'tropical') {
+    ctx.save();
+    const palmColor = lighting.nightFactor > 0.35 ? 'rgba(15, 23, 42, 0.9)' : 'rgba(13, 52, 62, 0.65)';
+    ctx.strokeStyle = palmColor;
+    ctx.fillStyle = palmColor;
+    const palms =
+      lighting.worldId === 'tropical'
+        ? [
+            [width * 0.07 + islandShift, yHorizon - 4, 24, 1],
+            [width * 0.14 + islandShift, yHorizon - 6, 20, -1],
+            [width * 0.22 + islandShift, yHorizon - 4, 16, 1],
+            [width * 0.82 + islandShift, yHorizon - 4, 21, -1],
+            [width * 0.89 + islandShift, yHorizon - 5, 17, 1],
+          ]
+        : [
+            [width * 0.08 + islandShift, yHorizon - 4, 22, 1],
+            [width * 0.15 + islandShift, yHorizon - 6, 17, -1],
+            [width * 0.22 + islandShift, yHorizon - 3, 14, 1],
+          ];
+    for (const [px, py, ph, lean] of palms) {
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.quadraticCurveTo(
-        tx + Math.cos(ang) * 7,
-        ty + Math.sin(ang) * 5 - 2,
-        tx + Math.cos(ang) * 12,
-        ty + Math.sin(ang) * 8 + 3
-      );
+      ctx.moveTo(px, py);
+      ctx.quadraticCurveTo(px + lean * 4, py - ph * 0.55, px + lean * 6, py - ph);
       ctx.stroke();
+      const tx = px + lean * 6;
+      const ty = py - ph;
+      for (let f = -2; f <= 2; f++) {
+        const ang = -Math.PI * 0.5 + f * 0.52;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.quadraticCurveTo(
+          tx + Math.cos(ang) * 7,
+          ty + Math.sin(ang) * 5 - 2,
+          tx + Math.cos(ang) * 12,
+          ty + Math.sin(ang) * 8 + 3
+        );
+        ctx.stroke();
+      }
     }
+    ctx.restore();
   }
-  ctx.restore();
 
-  // Geometric marina towers silhouette on right horizon
-  ctx.save();
-  const marinaX = width * 0.74 + islandShift * 1.1;
-  ctx.fillStyle = env.nightFactor > 0.35 ? 'rgba(15, 23, 42, 0.85)' : 'rgba(15, 41, 66, 0.28)';
-  const towers = [
-    [-18, 16, 8],
-    [-8, 24, 9],
-    [3, 19, 8],
-    [13, 13, 7],
-  ];
-  for (const [dx, th, tw] of towers) {
-    ctx.fillRect(marinaX + dx, yHorizon - th, tw, th);
-    if (env.nightFactor > 0.3) {
-      ctx.fillStyle = 'rgba(0, 212, 255, 0.55)';
-      ctx.fillRect(marinaX + dx + 2, yHorizon - th + 3, tw - 4, 2);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+  // Skyline towers for Cyber, Luxury, and Mediterranean
+  if (lighting.worldId !== 'aurora') {
+    ctx.save();
+    const marinaX = width * (lighting.worldId === 'cyber' ? 0.5 : 0.74) + islandShift * 1.1;
+    ctx.fillStyle = lighting.skylineNear;
+    const towers =
+      lighting.worldId === 'cyber'
+        ? [
+            [-95, 22, 12],
+            [-72, 34, 14],
+            [-45, 18, 10],
+            [42, 26, 12],
+            [62, 38, 15],
+            [84, 21, 11],
+          ]
+        : lighting.worldId === 'luxury'
+          ? [
+              [-36, 26, 11],
+              [-20, 36, 12],
+              [-4, 28, 10],
+              [12, 32, 11],
+              [28, 20, 9],
+            ]
+          : [
+              [-18, 16, 8],
+              [-8, 24, 9],
+              [3, 19, 8],
+              [13, 13, 7],
+            ];
+    for (const [dx, th, tw] of towers) {
+      ctx.fillRect(marinaX + dx, yHorizon - th, tw, th);
+      if (lighting.nightFactor > 0.25 || lighting.worldId === 'cyber') {
+        ctx.fillStyle = lighting.windowGlow;
+        const rows = Math.max(1, Math.floor(th / 7));
+        for (let r = 0; r < rows; r++) {
+          ctx.fillRect(marinaX + dx + 2, yHorizon - th + 3 + r * 6, Math.max(2, tw - 4), 2);
+        }
+        ctx.fillStyle = lighting.skylineNear;
+      }
     }
+    ctx.restore();
   }
-  ctx.restore();
 
-  // Sleek modern lighthouse with rotating searchlight beam
-  const lhX = width * 0.85 + islandShift;
-  const lhY = yHorizon - yHorizon * 0.12;
-  ctx.save();
-  ctx.fillStyle = '#e2e8f0';
-  ctx.beginPath();
-  ctx.moveTo(lhX - 4, lhY);
-  ctx.lineTo(lhX - 2.5, lhY - 20);
-  ctx.lineTo(lhX + 2.5, lhY - 20);
-  ctx.lineTo(lhX + 4, lhY);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#ff3b5c';
-  ctx.fillRect(lhX - 3, lhY - 14, 6, 4);
-  ctx.fillStyle = '#0b0f17';
-  ctx.fillRect(lhX - 3.5, lhY - 23, 7, 3);
+  // Lighthouse (Mediterranean & Arctic Aurora)
+  if (lighting.worldId === 'mediterranean' || lighting.worldId === 'aurora') {
+    const lhX = width * 0.85 + islandShift;
+    const lhY = yHorizon - yHorizon * 0.12;
+    ctx.save();
+    ctx.fillStyle = lighting.worldId === 'aurora' ? '#cbd5e1' : '#e2e8f0';
+    ctx.beginPath();
+    ctx.moveTo(lhX - 4, lhY);
+    ctx.lineTo(lhX - 2.5, lhY - 20);
+    ctx.lineTo(lhX + 2.5, lhY - 20);
+    ctx.lineTo(lhX + 4, lhY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = lighting.worldId === 'aurora' ? '#0ea5e9' : '#ff3b5c';
+    ctx.fillRect(lhX - 3, lhY - 14, 6, 4);
+    ctx.fillStyle = '#0b0f17';
+    ctx.fillRect(lhX - 3.5, lhY - 23, 7, 3);
 
-  const beamAlpha = env.nightFactor > 0.2 ? 0.24 * env.nightFactor : 0.1;
-  const beamAngle = Math.sin(time * 0.9) * 0.35;
-  ctx.translate(lhX, lhY - 21);
-  ctx.rotate(beamAngle);
-  const beamGrad = ctx.createLinearGradient(0, 0, -width * 0.18, -14);
-  beamGrad.addColorStop(0, `rgba(255, 184, 0, ${(beamAlpha * 1.6).toFixed(2)})`);
-  beamGrad.addColorStop(1, 'rgba(255, 184, 0, 0)');
-  ctx.fillStyle = beamGrad;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(-width * 0.18, -22);
-  ctx.lineTo(-width * 0.18, 6);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
+    const beamAlpha = lighting.nightFactor > 0.2 ? 0.26 * lighting.nightFactor : 0.1;
+    const beamAngle = Math.sin(time * 0.9) * 0.35;
+    ctx.translate(lhX, lhY - 21);
+    ctx.rotate(beamAngle);
+    const beamGrad = ctx.createLinearGradient(0, 0, -width * 0.18, -14);
+    beamGrad.addColorStop(0, `rgba(255, 184, 0, ${(beamAlpha * 1.6).toFixed(2)})`);
+    beamGrad.addColorStop(1, 'rgba(255, 184, 0, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-width * 0.18, -22);
+    ctx.lineTo(-width * 0.18, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
 
-  // Distant coastal sailboats gliding across horizon
+  // Coastal sailboats / yachts gliding across horizon
   const boatPositions = isLandscape ? [0.24, 0.72] : [0.28];
   for (let i = 0; i < boatPositions.length; i++) {
     const bx = ((boatPositions[i] + time * (0.008 + i * 0.004)) % 1.0) * width + islandShift * 0.5;
     const by = yHorizon + 1;
     ctx.save();
-    ctx.fillStyle = env.nightFactor > 0.4 ? 'rgba(148, 163, 184, 0.55)' : '#f8fafc';
-    ctx.beginPath();
-    ctx.moveTo(bx, by - 14);
-    ctx.lineTo(bx + 9, by - 3);
-    ctx.lineTo(bx, by - 3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#0f2942';
-    ctx.beginPath();
-    ctx.moveTo(bx - 7, by - 2);
-    ctx.lineTo(bx + 10, by - 2);
-    ctx.lineTo(bx + 7, by + 2);
-    ctx.lineTo(bx - 4, by + 2);
-    ctx.closePath();
-    ctx.fill();
+    if (lighting.worldId === 'luxury') {
+      // Sleek luxury yacht silhouette
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.moveTo(bx - 13, by - 2);
+      ctx.lineTo(bx + 15, by - 2);
+      ctx.lineTo(bx + 11, by + 3);
+      ctx.lineTo(bx - 10, by + 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = lighting.nightFactor > 0.35 ? '#ffb800' : '#0284c7';
+      ctx.fillRect(bx - 6, by - 6, 12, 4);
+    } else {
+      ctx.fillStyle = lighting.nightFactor > 0.4 ? 'rgba(148, 163, 184, 0.55)' : '#f8fafc';
+      ctx.beginPath();
+      ctx.moveTo(bx, by - 14);
+      ctx.lineTo(bx + 9, by - 3);
+      ctx.lineTo(bx, by - 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#0f2942';
+      ctx.beginPath();
+      ctx.moveTo(bx - 7, by - 2);
+      ctx.lineTo(bx + 10, by - 2);
+      ctx.lineTo(bx + 7, by + 2);
+      ctx.lineTo(bx - 4, by + 2);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
   }
 
   // Soft atmospheric horizon haze blend
   const haze = ctx.createLinearGradient(0, yHorizon - 18, 0, yHorizon + 10);
   haze.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  haze.addColorStop(0.55, env.nightFactor > 0.4 ? 'rgba(0, 212, 255, 0.14)' : 'rgba(255, 255, 255, 0.22)');
+  haze.addColorStop(0.55, lighting.nightFactor > 0.4 ? 'rgba(0, 212, 255, 0.14)' : 'rgba(255, 255, 255, 0.22)');
   haze.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = haze;
   ctx.fillRect(0, yHorizon - 18, width, 28);
 
   // Distant seabirds (fade out at deep night)
-  if (env.nightFactor < 0.8) {
-    ctx.strokeStyle = env.nightFactor > 0.4 ? 'rgba(224,242,254,0.55)' : '#0f2942';
+  if (lighting.nightFactor < 0.8) {
+    ctx.strokeStyle = lighting.nightFactor > 0.4 ? 'rgba(224,242,254,0.55)' : '#0f2942';
     ctx.lineWidth = 1.8;
     ctx.lineCap = 'round';
     for (const g of state.seagulls) {
@@ -730,14 +739,15 @@ function drawCoastalRidge(
   w: number,
   h: number,
   color: string,
-  nightFactor: number
+  nightFactor: number,
+  isGlacier = false
 ): void {
   ctx.fillStyle = color;
   ctx.beginPath();
   ctx.moveTo(cx - w * 0.55, baseY);
-  ctx.lineTo(cx - w * 0.24, baseY - h * 0.88);
+  ctx.lineTo(cx - w * 0.24, baseY - h * (isGlacier ? 1.15 : 0.88));
   ctx.lineTo(cx - w * 0.02, baseY - h * 0.56);
-  ctx.lineTo(cx + w * 0.24, baseY - h * 1.05);
+  ctx.lineTo(cx + w * 0.24, baseY - h * (isGlacier ? 1.32 : 1.05));
   ctx.lineTo(cx + w * 0.55, baseY);
   ctx.closePath();
   ctx.fill();
@@ -752,33 +762,36 @@ function drawOceanAndWaves(
   time: number,
   distance: number,
   buoys: SceneryBuoy[],
-  env: EnvTheme
+  lighting: InterpolatedWorldLighting
 ): void {
   const { width, height, yHorizon } = proj;
 
   const oceanGrad = ctx.createLinearGradient(0, yHorizon, 0, height);
-  oceanGrad.addColorStop(0, env.oceanTop);
-  oceanGrad.addColorStop(0.25, env.oceanMid);
-  oceanGrad.addColorStop(1, env.oceanBottom);
+  oceanGrad.addColorStop(0, lighting.seaTop);
+  oceanGrad.addColorStop(0.28, lighting.seaMid);
+  oceanGrad.addColorStop(1, lighting.seaDeep);
   ctx.fillStyle = oceanGrad;
   ctx.fillRect(-30, yHorizon, width + 60, height - yHorizon + 40);
 
-  ctx.fillStyle = env.nightFactor > 0.4 ? 'rgba(34, 211, 238, 0.75)' : 'rgba(255, 255, 255, 0.55)';
+  ctx.fillStyle = lighting.nightFactor > 0.4 ? 'rgba(34, 211, 238, 0.75)' : 'rgba(255, 255, 255, 0.55)';
   ctx.fillRect(-20, yHorizon, width + 40, 2);
 
   // Perspective wave crests (including wide outer flanks in Landscape!)
   const waveSpacing = 9;
   const offset = distance % waveSpacing;
   const waveOffsets = proj.isLandscape ? [-2.25, 2.25, -3.7, 3.7] : [-2.25, 2.25];
+  const isBioTropical = lighting.worldId === 'tropical' && lighting.nightFactor > 0.35;
   for (let i = 0; i < 12; i++) {
     const z = i * waveSpacing - offset + 2;
     if (z <= 0 || z > proj.zMax) continue;
     const p = project(proj, 0, z, 0);
     const s = p.scale * proj.viewportScale;
-    const alpha = Math.min(0.45, p.t * 0.48);
-    ctx.strokeStyle = env.nightFactor > 0.45
-      ? `rgba(0, 212, 255, ${alpha})`
-      : `rgba(224, 242, 254, ${alpha})`;
+    const alpha = Math.min(0.55, p.t * (isBioTropical ? 0.65 : 0.48));
+    ctx.strokeStyle = isBioTropical
+      ? `rgba(45, 212, 191, ${alpha})`
+      : lighting.nightFactor > 0.45
+        ? `rgba(0, 212, 255, ${alpha})`
+        : `rgba(224, 242, 254, ${alpha})`;
     ctx.lineWidth = Math.max(1, s * 2.8);
     const crestW = (26 + p.scale * 52) * proj.viewportScale;
     const shimmer = Math.sin(time * 3.1 + i * 1.4) * 14 * s;
@@ -793,18 +806,20 @@ function drawOceanAndWaves(
     }
   }
 
-  // Soft rounded sun/moon shimmer ovals
+  // Soft rounded sun/moon/bioluminescent shimmer ovals
   for (let i = 0; i < 14; i++) {
     const t = i / 13;
     const sy = yHorizon + 8 + t * (height - yHorizon) * 0.44;
     const sx = width * (proj.isLandscape ? 0.18 : 0.22) + Math.sin(time * 2.6 + i * 2.1) * (10 + t * 28);
     const sw = 10 + t * 28 + Math.sin(time * 5 + i) * 5;
     const sh = 2 + t * 2.2;
-    ctx.fillStyle = env.nightFactor > 0.45
-      ? `rgba(0, 212, 255, ${(0.35 + (1 - t) * 0.3).toFixed(2)})`
-      : env.sunsetFactor > 0.4
-        ? `rgba(255, 184, 0, ${(0.42 + (1 - t) * 0.28).toFixed(2)})`
-        : `rgba(254, 249, 195, ${(0.42 + (1 - t) * 0.28).toFixed(2)})`;
+    ctx.fillStyle = isBioTropical
+      ? `rgba(45, 212, 191, ${(0.4 + (1 - t) * 0.35).toFixed(2)})`
+      : lighting.nightFactor > 0.45
+        ? `rgba(0, 212, 255, ${(0.35 + (1 - t) * 0.3).toFixed(2)})`
+        : lighting.duskFactor > 0.4
+          ? `rgba(255, 184, 0, ${(0.42 + (1 - t) * 0.28).toFixed(2)})`
+          : `rgba(254, 249, 195, ${(0.42 + (1 - t) * 0.28).toFixed(2)})`;
     ctx.beginPath();
     ctx.ellipse(sx, sy, sw * 0.5, sh * 0.55, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -818,7 +833,9 @@ function drawOceanAndWaves(
     for (const side of [-1, 1] as const) {
       const rp = project(proj, side * 1.88, z, 0);
       const rs = rp.scale * proj.viewportScale;
-      ctx.strokeStyle = `rgba(186, 230, 253, ${(1 - ripplePhase) * 0.42})`;
+      ctx.strokeStyle = isBioTropical
+        ? `rgba(45, 212, 191, ${(1 - ripplePhase) * 0.52})`
+        : `rgba(186, 230, 253, ${(1 - ripplePhase) * 0.42})`;
       ctx.lineWidth = Math.max(1, 2 * rs);
       ctx.beginPath();
       ctx.ellipse(
@@ -881,7 +898,7 @@ function drawPierDeck(
   time: number,
   turboActive: boolean,
   feverActive: boolean,
-  env: EnvTheme,
+  lighting: InterpolatedWorldLighting,
   beatPulse = 0
 ): void {
   const farLeft = project(proj, -1.5, proj.zMax, 0);
@@ -890,7 +907,7 @@ function drawPierDeck(
   const nearRight = project(proj, 1.5, -9, 0);
 
   // Pier drop shadow over ocean
-  ctx.fillStyle = env.nightFactor > 0.35 ? 'rgba(2, 6, 23, 0.62)' : 'rgba(7, 35, 62, 0.45)';
+  ctx.fillStyle = lighting.nightFactor > 0.35 ? 'rgba(2, 6, 23, 0.64)' : 'rgba(7, 35, 62, 0.45)';
   ctx.beginPath();
   ctx.moveTo(farLeft.x - 10, farLeft.y);
   ctx.lineTo(farRight.x + 10, farRight.y);
@@ -900,19 +917,9 @@ function drawPierDeck(
   ctx.fill();
 
   const deckGrad = ctx.createLinearGradient(0, proj.yHorizon, 0, proj.height);
-  if (env.nightFactor > 0.35) {
-    deckGrad.addColorStop(0, '#1e2538');
-    deckGrad.addColorStop(0.5, '#2b344d');
-    deckGrad.addColorStop(1, '#1a2030');
-  } else if (env.sunsetFactor > 0.2) {
-    deckGrad.addColorStop(0, '#7c4527');
-    deckGrad.addColorStop(0.5, '#a86338');
-    deckGrad.addColorStop(1, '#854b27');
-  } else {
-    deckGrad.addColorStop(0, '#8d592c');
-    deckGrad.addColorStop(0.5, '#bd8049');
-    deckGrad.addColorStop(1, '#9b6230');
-  }
+  deckGrad.addColorStop(0, lighting.pierPlankB);
+  deckGrad.addColorStop(0.5, lighting.pierPlankA);
+  deckGrad.addColorStop(1, lighting.pierPlankB);
   ctx.fillStyle = deckGrad;
   ctx.beginPath();
   ctx.moveTo(farLeft.x, farLeft.y);
@@ -922,7 +929,7 @@ function drawPierDeck(
   ctx.closePath();
   ctx.fill();
 
-  // Perspective wooden planks extending past the full bottom edge
+  // Perspective planks extending past the full bottom edge
   const plankLen = 2.6;
   const startIndex = Math.floor((distance - 9.5) / plankLen);
   const endIndex = startIndex + Math.ceil((proj.zMax + 10) / plankLen) + 2;
@@ -938,13 +945,13 @@ function drawPierDeck(
     const rz1 = project(proj, 1.5, Math.min(proj.zMax, z1), 0);
 
     const tone =
-      env.nightFactor > 0.35
+      lighting.nightFactor > 0.35
         ? i % 2 === 0
           ? 'rgba(0, 212, 255, 0.06)'
-          : 'rgba(11, 15, 23, 0.25)'
+          : 'rgba(11, 15, 23, 0.22)'
         : i % 2 === 0
-          ? 'rgba(254, 215, 170, 0.14)'
-          : 'rgba(72, 39, 14, 0.14)';
+          ? 'rgba(255, 255, 255, 0.08)'
+          : 'rgba(15, 23, 42, 0.09)';
     ctx.fillStyle = tone;
     ctx.beginPath();
     ctx.moveTo(lz1.x, lz1.y);
@@ -954,7 +961,7 @@ function drawPierDeck(
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = env.nightFactor > 0.35 ? 'rgba(11, 15, 23, 0.62)' : 'rgba(62, 33, 12, 0.44)';
+    ctx.strokeStyle = lighting.nightFactor > 0.35 ? 'rgba(11, 15, 23, 0.62)' : 'rgba(62, 33, 12, 0.38)';
     ctx.lineWidth = Math.max(1, lz0.scale * 2.0 * proj.viewportScale);
     ctx.beginPath();
     ctx.moveTo(lz0.x, lz0.y);
@@ -980,7 +987,7 @@ function drawPierDeck(
     ctx.lineTo(mr.x, mr.y);
     ctx.stroke();
     if (ms > 0.34) {
-      ctx.fillStyle = isMajor ? 'rgba(255, 214, 102, 0.92)' : 'rgba(165, 243, 252, 0.8)';
+      ctx.fillStyle = isMajor ? 'rgba(255, 214, 102, 0.92)' : 'rgba(165, 243, 252, 0.82)';
       ctx.font = `900 ${Math.max(9, Math.round((isMajor ? 15 : 12) * ms))}px Rubik, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1003,54 +1010,55 @@ function drawPierDeck(
     ctx.fill();
   }
 
-  // Sleek semi-transparent lane-guide strips extending past the bottom edge
+  // High-contrast luminous lane-guide strips (automatically brighten at Dusk/Night!)
+  const [lr, lg, lb] = lighting.laneLineRgb;
+  const nearLaneAlpha = Math.min(0.88, 0.44 + lighting.nightFactor * 0.4);
   for (const laneEdge of [-0.5, 0.5]) {
     const f = project(proj, laneEdge, proj.zMax, 0);
     const n = project(proj, laneEdge, -7.2, 0);
     const guideGrad = ctx.createLinearGradient(f.x, f.y, n.x, n.y);
     if (feverActive) {
-      guideGrad.addColorStop(0, 'rgba(255, 184, 0, 0.12)');
-      guideGrad.addColorStop(1, 'rgba(255, 184, 0, 0.65)');
-    } else if (turboActive || env.nightFactor > 0.35) {
-      guideGrad.addColorStop(0, 'rgba(0, 212, 255, 0.12)');
-      guideGrad.addColorStop(1, 'rgba(0, 212, 255, 0.6)');
+      guideGrad.addColorStop(0, 'rgba(255, 184, 0, 0.16)');
+      guideGrad.addColorStop(1, 'rgba(255, 184, 0, 0.78)');
+    } else if (turboActive) {
+      guideGrad.addColorStop(0, 'rgba(0, 212, 255, 0.16)');
+      guideGrad.addColorStop(1, 'rgba(0, 212, 255, 0.78)');
     } else {
-      guideGrad.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
-      guideGrad.addColorStop(1, 'rgba(255, 247, 237, 0.44)');
+      guideGrad.addColorStop(0, `rgba(${lr}, ${lg}, ${lb}, ${(nearLaneAlpha * 0.25).toFixed(2)})`);
+      guideGrad.addColorStop(1, `rgba(${lr}, ${lg}, ${lb}, ${nearLaneAlpha.toFixed(2)})`);
     }
     ctx.strokeStyle = guideGrad;
-    ctx.lineWidth = Math.max(1.5, proj.trackWidthBottom * 0.0085);
+    ctx.lineWidth = Math.max(1.8, proj.trackWidthBottom * (0.0085 + lighting.nightFactor * 0.003));
     ctx.beginPath();
     ctx.moveTo(f.x, f.y);
     ctx.lineTo(n.x, n.y);
     ctx.stroke();
   }
 
-  // Brushed-metal + wood side railings angling naturally off bottom-left and bottom-right edges
+  // Pier side railings + crisp luminous LED strips at Dusk/Night
+  const [rr, rg, rb] = lighting.railLedRgb;
   for (const side of [-1, 1] as const) {
     const f = project(proj, side * 1.5, proj.zMax, 0);
     const n = project(proj, side * 1.5, -7.2, 0);
-    ctx.strokeStyle = env.nightFactor > 0.35 ? '#131a26' : '#583011';
+    ctx.strokeStyle = lighting.nightFactor > 0.35 ? '#131a26' : lighting.pierEdge;
     ctx.lineWidth = Math.max(4, proj.trackWidthBottom * 0.024);
     ctx.beginPath();
     ctx.moveTo(f.x, f.y);
     ctx.lineTo(n.x, n.y);
     ctx.stroke();
 
-    const ledAlpha = Math.min(0.95, 0.38 + env.nightFactor * 0.5 + (feverActive ? 0.35 : 0) + beatPulse * 0.25);
+    const ledAlpha = Math.min(0.98, 0.35 + lighting.nightFactor * 0.6 + (feverActive ? 0.35 : 0) + beatPulse * 0.25);
     ctx.strokeStyle = feverActive
       ? `rgba(255, 184, 0, ${ledAlpha.toFixed(2)})`
-      : env.nightFactor > 0.2 || turboActive
-        ? `rgba(0, 212, 255, ${ledAlpha.toFixed(2)})`
-        : 'rgba(220, 163, 109, 0.88)';
-    ctx.lineWidth = Math.max(1.4, proj.trackWidthBottom * 0.0075);
+      : `rgba(${rr}, ${rg}, ${rb}, ${ledAlpha.toFixed(2)})`;
+    ctx.lineWidth = Math.max(1.8, proj.trackWidthBottom * (0.0075 + lighting.nightFactor * 0.0035));
     ctx.beginPath();
     ctx.moveTo(f.x, f.y - 1);
     ctx.lineTo(n.x, n.y - 2);
     ctx.stroke();
   }
 
-  // Scrolling brushed-metal/wood pier posts & cables
+  // Scrolling pier posts & cables
   const postSpacing = 12;
   const firstPost = Math.floor((distance - 7) / postSpacing);
   const lastPost = firstPost + Math.ceil((proj.zMax + 8) / postSpacing) + 1;
@@ -1074,7 +1082,10 @@ function drawPierDeck(
         const midX = (p.x + pNext.x) * 0.5;
         const midY =
           (p.y - postH * 0.72 + pNext.y - 56 * sNext * 0.72) * 0.5 + (14 + ropeBounce) * s;
-        ctx.strokeStyle = env.nightFactor > 0.35 ? 'rgba(0, 212, 255, 0.45)' : '#e2e8f0';
+        ctx.strokeStyle =
+          lighting.nightFactor > 0.35
+            ? `rgba(${rr}, ${rg}, ${rb}, 0.52)`
+            : '#e2e8f0';
         ctx.lineWidth = Math.max(1, 4.2 * s);
         ctx.beginPath();
         ctx.moveTo(pNext.x, pNext.y - 56 * sNext * 0.72);
@@ -1082,7 +1093,7 @@ function drawPierDeck(
         ctx.stroke();
       }
 
-      ctx.fillStyle = env.nightFactor > 0.35 ? '#1e293b' : '#6c3c16';
+      ctx.fillStyle = lighting.nightFactor > 0.35 ? '#1e293b' : '#6c3c16';
       ctx.strokeStyle = '#0b0f17';
       ctx.lineWidth = Math.max(1, 2.0 * s);
       ctx.beginPath();
@@ -1090,21 +1101,21 @@ function drawPierDeck(
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = env.nightFactor > 0.35 ? '#00d4ff' : '#ffb800';
+      ctx.fillStyle = lighting.nightFactor > 0.35 ? `rgb(${rr}, ${rg}, ${rb})` : '#ffb800';
       ctx.fillRect(p.x - postW * 0.55, p.y - postH * 0.76, postW * 1.1, 5.5 * s);
 
-      if (env.nightFactor > 0.2 || beatPulse > 0.15) {
-        const lampGlow = (0.42 + 0.32 * Math.sin(time * 5 + i)) * env.nightFactor + beatPulse * 0.45;
+      if (lighting.nightFactor > 0.2 || beatPulse > 0.15) {
+        const lampGlow = (0.45 + 0.32 * Math.sin(time * 5 + i)) * lighting.nightFactor + beatPulse * 0.45;
         const lampColor =
           i % 2 === 0
-            ? `rgba(0, 212, 255, ${Math.min(0.95, lampGlow)})`
+            ? `rgba(${rr}, ${rg}, ${rb}, ${Math.min(0.95, lampGlow)})`
             : `rgba(255, 184, 0, ${Math.min(0.95, lampGlow)})`;
         ctx.save();
         ctx.fillStyle = lampColor;
         ctx.beginPath();
         ctx.arc(p.x, p.y - postH - 3 * s, (9 + beatPulse * 4.5) * s, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = i % 2 === 0 ? '#67e8f9' : '#fef08a';
+        ctx.fillStyle = i % 2 === 0 ? `rgb(${rr}, ${rg}, ${rb})` : '#fef08a';
         ctx.beginPath();
         ctx.arc(p.x, p.y - postH - 3 * s, 3.6 * s, 0, Math.PI * 2);
         ctx.fill();
@@ -1173,7 +1184,8 @@ function drawCollectible(
   assets: GameAssets,
   c: CollectibleEntity,
   time: number,
-  player: PlayerState
+  player: PlayerState,
+  nightFactor = 0
 ): void {
   const isAerial = c.yWorld >= 0.72;
   const isAerialFish = c.kind === 'fish' && isAerial;
@@ -1186,7 +1198,7 @@ function drawCollectible(
   const s = pos.scale * proj.viewportScale;
   const gScale = ground.scale * proj.viewportScale;
   const isCoin = c.kind === 'coin';
-  const iconSize = (isCoin ? 46 : c.kind === 'banana' ? 56 : 64) * s * (c.isGolden ? 1.12 : 1);
+  const iconSize = (isCoin ? 46 : c.kind === 'banana' ? 56 : 64) * s * (c.isGolden ? 1.12 : 1) * (1 + nightFactor * 0.06);
 
   // 1. Detached ground shadow firmly anchored on the pier planks directly beneath the item
   if (isAerial) {
@@ -1419,11 +1431,13 @@ function drawObstacle(
   ctx: CanvasRenderingContext2D,
   proj: Projection,
   o: ObstacleEntity,
-  time: number
+  time: number,
+  nightFactor = 0
 ): void {
   const base = project(proj, o.lane, o.z, 0);
   const s = base.scale * proj.viewportScale;
   const w = base.laneWidth * 0.80;
+  const unitPx = proj.worldHeightUnit * base.scale;
 
   ctx.save();
   if (o.smashed) {
@@ -1437,24 +1451,44 @@ function drawObstacle(
 
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.strokeStyle = '#0f2942';
-  ctx.lineWidth = Math.max(1.5, 3.4 * s);
+  ctx.strokeStyle = nightFactor > 0.3 ? '#38bdf8' : '#0f2942';
+  ctx.lineWidth = Math.max(1.5, (nightFactor > 0.3 ? 3.2 : 3.4) * s);
+
+  if (nightFactor > 0.25 && !o.smashed) {
+    ctx.shadowColor =
+      o.kind === 'low'
+        ? `rgba(255, 184, 0, ${(0.55 * nightFactor).toFixed(2)})`
+        : o.kind === 'high'
+          ? `rgba(0, 212, 255, ${(0.55 * nightFactor).toFixed(2)})`
+          : o.kind === 'ramp'
+            ? `rgba(52, 211, 153, ${(0.65 * nightFactor).toFixed(2)})`
+            : `rgba(255, 59, 92, ${(0.62 * nightFactor).toFixed(2)})`;
+    ctx.shadowBlur = 10 * s;
+  }
 
   if (!o.smashed) {
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.38)';
     ctx.beginPath();
     ctx.ellipse(0, 3 * s, w * 0.52, 11 * s, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
   if (o.kind === 'ramp') {
-    drawRampObstacle(ctx, w, s, time);
+    drawRampObstacle(ctx, w, OBSTACLE_RAMP_HEIGHT * unitPx, s, time);
   } else if (o.kind === 'low') {
-    drawLowObstacle(ctx, w, s, o.variant, time);
+    drawLowObstacle(ctx, w, OBSTACLE_LOW_HEIGHT * unitPx, s, o.variant, time);
   } else if (o.kind === 'high') {
-    drawHighObstacle(ctx, w, s, o.variant, time);
+    drawHighObstacle(
+      ctx,
+      w,
+      OBSTACLE_HIGH_CLEARANCE_BOTTOM * unitPx,
+      OBSTACLE_HIGH_BEAM_TOP * unitPx,
+      s,
+      o.variant,
+      time
+    );
   } else {
-    drawFullObstacle(ctx, w, s, o.variant, time);
+    drawFullObstacle(ctx, w, OBSTACLE_FULL_HEIGHT * unitPx, s, o.variant, time);
   }
 
   ctx.restore();
@@ -1463,11 +1497,11 @@ function drawObstacle(
 function drawLowObstacle(
   ctx: CanvasRenderingContext2D,
   w: number,
+  h: number,
   s: number,
   variant: number,
   time: number
 ): void {
-  const h = w * 0.42;
   if (variant === 0) {
     ctx.fillStyle = '#d98a3f';
     ctx.beginPath();
@@ -1499,32 +1533,32 @@ function drawLowObstacle(
       const bw = w * 0.4;
       ctx.fillStyle = '#9a4f23';
       ctx.beginPath();
-      ctx.roundRect(dx - bw / 2, -h * 1.05, bw, h * 1.05, 10 * s);
+      ctx.roundRect(dx - bw / 2, -h, bw, h, 10 * s);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#475569';
-      ctx.fillRect(dx - bw * 0.5, -h * 0.82, bw, 5 * s);
-      ctx.fillRect(dx - bw * 0.5, -h * 0.28, bw, 5 * s);
+      ctx.fillRect(dx - bw * 0.5, -h * 0.8, bw, 5 * s);
+      ctx.fillRect(dx - bw * 0.5, -h * 0.26, bw, 5 * s);
       ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-      ctx.fillRect(dx - bw * 0.26, -h * 0.9, bw * 0.16, h * 0.78);
+      ctx.fillRect(dx - bw * 0.26, -h * 0.88, bw * 0.16, h * 0.74);
     }
   } else {
     ctx.fillStyle = '#d6b47c';
     ctx.beginPath();
-    ctx.ellipse(0, -h * 0.42, w * 0.46, h * 0.45, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -h * 0.45, w * 0.46, h * 0.46, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#0f766e';
     ctx.beginPath();
-    ctx.ellipse(0, -h * 0.54, w * 0.36, h * 0.32, -0.08, 0, Math.PI * 2);
+    ctx.ellipse(0, -h * 0.64, w * 0.36, h * 0.32, -0.08, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#f97316';
     for (const fx of [-w * 0.24, 0, w * 0.24]) {
       ctx.beginPath();
-      ctx.arc(fx, -h * 0.72, 6 * s, 0, Math.PI * 2);
+      ctx.arc(fx, -h * 0.84, 6 * s, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -1533,7 +1567,7 @@ function drawLowObstacle(
   // Clear pulsing jump chevron telegraph
   if (s > 0.33) {
     const bounce = Math.sin(time * 7) * 4 * s;
-    ctx.strokeStyle = 'rgba(254, 240, 138, 0.95)';
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.96)';
     ctx.lineWidth = Math.max(2, 3.8 * s);
     ctx.beginPath();
     ctx.moveTo(-11 * s, -h - 14 * s + bounce);
@@ -1546,12 +1580,12 @@ function drawLowObstacle(
 function drawHighObstacle(
   ctx: CanvasRenderingContext2D,
   w: number,
+  gapY: number,
+  totalH: number,
   s: number,
   variant: number,
   time: number
 ): void {
-  const totalH = w * 1.18;
-  const gapY = w * 0.56;
   const postW = w * 0.14;
 
   ctx.fillStyle = '#7c4a1d';
@@ -1569,18 +1603,18 @@ function drawHighObstacle(
     ctx.fill();
     ctx.stroke();
 
-    const sway = Math.sin(time * 3.8) * 0.04;
+    const sway = Math.sin(time * 3.8) * 0.035;
     ctx.save();
     ctx.translate(0, -totalH + 10 * s);
     ctx.rotate(sway);
     ctx.fillStyle = '#fef08a';
     ctx.beginPath();
-    ctx.roundRect(-w * 0.4, 2 * s, w * 0.8, totalH - gapY - 12 * s, 6 * s);
+    ctx.roundRect(-w * 0.42, 2 * s, w * 0.84, totalH - gapY - 12 * s, 6 * s);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#ef4444';
-    ctx.fillRect(-w * 0.36, 8 * s, w * 0.72, 8 * s);
+    ctx.fillRect(-w * 0.38, 8 * s, w * 0.76, 9 * s);
     if (s > 0.32) {
       ctx.fillStyle = '#0f2942';
       ctx.font = `900 ${Math.max(9, Math.round(18 * s))}px Rubik, sans-serif`;
@@ -1594,8 +1628,8 @@ function drawHighObstacle(
     ctx.strokeStyle = '#e7d0a6';
     ctx.lineWidth = Math.max(2, 6 * s);
     ctx.beginPath();
-    ctx.moveTo(-w * 0.45, -gapY - 16 * s);
-    ctx.lineTo(w * 0.45, -gapY - 16 * s);
+    ctx.moveTo(-w * 0.45, -gapY - 10 * s);
+    ctx.lineTo(w * 0.45, -gapY - 10 * s);
     ctx.moveTo(-w * 0.45, -totalH + 8 * s);
     ctx.lineTo(w * 0.45, -totalH + 8 * s);
     ctx.stroke();
@@ -1609,7 +1643,7 @@ function drawHighObstacle(
       ctx.beginPath();
       ctx.moveTo(fx - w * 0.08, -totalH + 8 * s);
       ctx.lineTo(fx + w * 0.08, -totalH + 8 * s);
-      ctx.lineTo(fx, -gapY - 4 * s + Math.sin(time * 8 + i) * 3 * s);
+      ctx.lineTo(fx, -gapY - 2 * s + Math.sin(time * 8 + i) * 3 * s);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -1638,8 +1672,8 @@ function drawHighObstacle(
 
   // Clear glowing slide-under chevron
   if (s > 0.33) {
-    const arrowY = -gapY * 0.45 + Math.sin(time * 7) * 4 * s;
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.96)';
+    const arrowY = -gapY * 0.48 + Math.sin(time * 7) * 4 * s;
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.98)';
     ctx.lineWidth = Math.max(2, 4 * s);
     ctx.beginPath();
     ctx.moveTo(-12 * s, arrowY - 8 * s);
@@ -1652,54 +1686,57 @@ function drawHighObstacle(
 function drawFullObstacle(
   ctx: CanvasRenderingContext2D,
   w: number,
+  h: number,
   s: number,
   variant: number,
   time: number
 ): void {
-  const h = w * 1.12;
+  // Full Blockers stand at full world height (2.15) — unmistakably taller than normal jump peak (1.50)!
   if (variant === 0) {
-    const rock = Math.sin(time * 3) * 0.025;
+    // Tall Docked Boat + Cabin + Tall Mast
+    const rock = Math.sin(time * 3) * 0.02;
     ctx.save();
     ctx.rotate(rock);
     ctx.fillStyle = '#ef4444';
     ctx.beginPath();
-    ctx.moveTo(-w * 0.48, -h * 0.25);
-    ctx.lineTo(w * 0.48, -h * 0.25);
-    ctx.lineTo(w * 0.34, 0);
-    ctx.lineTo(-w * 0.34, 0);
+    ctx.moveTo(-w * 0.48, -h * 0.24);
+    ctx.lineTo(w * 0.48, -h * 0.24);
+    ctx.lineTo(w * 0.36, 0);
+    ctx.lineTo(-w * 0.36, 0);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#f8fafc';
     ctx.beginPath();
-    ctx.roundRect(-w * 0.46, -h * 0.45, w * 0.92, h * 0.22, 6 * s);
+    ctx.roundRect(-w * 0.46, -h * 0.46, w * 0.92, h * 0.24, 6 * s);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#0284c7';
     ctx.beginPath();
-    ctx.roundRect(-w * 0.3, -h * 0.88, w * 0.6, h * 0.44, 8 * s);
+    ctx.roundRect(-w * 0.34, -h * 0.82, w * 0.68, h * 0.38, 8 * s);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#bae6fd';
     ctx.beginPath();
-    ctx.roundRect(-w * 0.22, -h * 0.78, w * 0.44, h * 0.22, 4 * s);
+    ctx.roundRect(-w * 0.24, -h * 0.74, w * 0.48, h * 0.18, 4 * s);
     ctx.fill();
     ctx.stroke();
 
+    // Tall mast & pennant reaching full 2.15 height
     ctx.strokeStyle = '#7c4a1d';
-    ctx.lineWidth = Math.max(2, 5 * s);
+    ctx.lineWidth = Math.max(2, 5.5 * s);
     ctx.beginPath();
-    ctx.moveTo(0, -h * 0.88);
-    ctx.lineTo(0, -h * 1.15);
+    ctx.moveTo(0, -h * 0.82);
+    ctx.lineTo(0, -h);
     ctx.stroke();
     ctx.fillStyle = '#facc15';
     ctx.beginPath();
-    ctx.moveTo(0, -h * 1.14);
-    ctx.lineTo(w * 0.22, -h * 1.06);
-    ctx.lineTo(0, -h * 0.98);
+    ctx.moveTo(0, -h);
+    ctx.lineTo(w * 0.28, -h * 0.93);
+    ctx.lineTo(0, -h * 0.86);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = '#0f2942';
@@ -1707,64 +1744,59 @@ function drawFullObstacle(
     ctx.stroke();
     ctx.restore();
   } else if (variant === 1) {
-    ctx.fillStyle = '#64748b';
+    // Tall Industrial Pier Container / Dumpster (full 2.15 height)
+    ctx.fillStyle = '#334155';
     ctx.beginPath();
-    ctx.moveTo(-w * 0.46, 0);
-    ctx.lineTo(-w * 0.42, -h * 0.56);
-    ctx.lineTo(-w * 0.14, -h * 0.94);
-    ctx.lineTo(w * 0.22, -h * 0.86);
-    ctx.lineTo(w * 0.46, -h * 0.42);
-    ctx.lineTo(w * 0.42, 0);
-    ctx.closePath();
+    ctx.roundRect(-w * 0.47, -h * 0.94, w * 0.94, h * 0.94, 7 * s);
     ctx.fill();
     ctx.stroke();
 
+    // Top roof cap reaching exact 2.15 height
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.50, -h, w, h * 0.12, 4 * s);
+    ctx.fill();
+    ctx.stroke();
+
+    // Corrugated vertical ribs
     ctx.fillStyle = '#475569';
-    ctx.beginPath();
-    ctx.moveTo(0, -h * 0.89);
-    ctx.lineTo(w * 0.22, -h * 0.86);
-    ctx.lineTo(w * 0.46, -h * 0.42);
-    ctx.lineTo(w * 0.42, 0);
-    ctx.lineTo(-w * 0.05, 0);
-    ctx.closePath();
-    ctx.fill();
+    for (const rx of [-w * 0.34, -w * 0.14, w * 0.06, w * 0.26]) {
+      ctx.fillRect(rx, -h * 0.84, w * 0.08, h * 0.76);
+    }
 
-    ctx.fillStyle = '#22c55e';
+    // Top hazard beacon
+    ctx.fillStyle = '#ef4444';
     ctx.beginPath();
-    ctx.ellipse(-w * 0.06, -h * 0.78, w * 0.24, h * 0.11, -0.15, 0, Math.PI * 2);
+    ctx.arc(0, -h + 4 * s, 6 * s, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
-    ctx.beginPath();
-    ctx.ellipse(-w * 0.2, -h * 0.55, w * 0.08, h * 0.12, 0.35, 0, Math.PI * 2);
-    ctx.fill();
   } else {
+    // Tall Fish Market Stall with Elevated Roof Awning (full 2.15 height)
     ctx.fillStyle = '#b45309';
     ctx.beginPath();
-    ctx.roundRect(-w * 0.44, -h * 0.5, w * 0.88, h * 0.5, 5 * s);
+    ctx.roundRect(-w * 0.45, -h * 0.46, w * 0.90, h * 0.46, 5 * s);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#7c4a1d';
-    ctx.fillRect(-w * 0.42, -h * 0.94, w * 0.09, h * 0.46);
-    ctx.strokeRect(-w * 0.42, -h * 0.94, w * 0.09, h * 0.46);
-    ctx.fillRect(w * 0.33, -h * 0.94, w * 0.09, h * 0.46);
-    ctx.strokeRect(w * 0.33, -h * 0.94, w * 0.09, h * 0.46);
+    ctx.fillRect(-w * 0.42, -h * 0.92, w * 0.10, h * 0.48);
+    ctx.strokeRect(-w * 0.42, -h * 0.92, w * 0.10, h * 0.48);
+    ctx.fillRect(w * 0.32, -h * 0.92, w * 0.10, h * 0.48);
+    ctx.strokeRect(w * 0.32, -h * 0.92, w * 0.10, h * 0.48);
 
     const stripes = 5;
-    const sw = (w * 0.98) / stripes;
+    const sw = (w * 1.0) / stripes;
     for (let i = 0; i < stripes; i++) {
       ctx.fillStyle = i % 2 === 0 ? '#0ea5e9' : '#ffffff';
       ctx.beginPath();
-      ctx.rect(-w * 0.49 + i * sw, -h * 1.02, sw, h * 0.22);
+      ctx.rect(-w * 0.50 + i * sw, -h, sw, h * 0.18);
       ctx.fill();
       ctx.stroke();
     }
 
     ctx.fillStyle = '#bae6fd';
     ctx.beginPath();
-    ctx.ellipse(0, -h * 0.52, w * 0.3, h * 0.07, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -h * 0.48, w * 0.3, h * 0.06, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     if (s > 0.34) {
@@ -1777,8 +1809,8 @@ function drawFullObstacle(
     }
   }
 
-  // Unmistakable red/white diagonal hazard barricade strip across Full Blockers!
-  const barY = -h * 0.62;
+  // Unmistakable red/white diagonal hazard barricade strip across Full Blockers
+  const barY = -h * 0.58;
   const barH = 14 * s;
   ctx.save();
   ctx.fillStyle = '#dc2626';
@@ -1806,10 +1838,10 @@ function drawFullObstacle(
 function drawRampObstacle(
   ctx: CanvasRenderingContext2D,
   w: number,
+  h: number,
   s: number,
   time: number
 ): void {
-  const h = w * 0.48;
   const pulse = 0.65 + 0.35 * Math.sin(time * 9);
   ctx.fillStyle = '#0f766e';
   ctx.strokeStyle = `rgba(34, 211, 238, ${pulse})`;

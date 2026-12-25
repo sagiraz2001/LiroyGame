@@ -55,6 +55,9 @@ const SKIN_RIM_COLORS: Record<SkinId, string> = {
   skin_chef: 'rgba(255, 184, 0, 0.54)',
   skin_cyber: 'rgba(0, 212, 255, 0.72)',
   skin_banana: 'rgba(255, 214, 0, 0.68)',
+  skin_eggplant: 'rgba(168, 85, 247, 0.68)',
+  skin_pirate: 'rgba(56, 189, 248, 0.65)',
+  skin_poseidon: 'rgba(45, 212, 191, 0.72)',
   skin_king: 'rgba(255, 184, 0, 0.74)',
 };
 

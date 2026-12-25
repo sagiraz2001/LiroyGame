@@ -4,7 +4,7 @@ import { MusicOffIcon, MusicOnIcon, PauseIcon, SoundOffIcon, SoundOnIcon } from 
 interface HUDProps {
   hud: HudSnapshot;
   coinDataUrl: string;
-  showLyricsTicker: boolean;
+  showLyricsTicker?: boolean;
   isLandscape: boolean;
   onPause: () => void;
   onToggleMute: () => void;
@@ -61,7 +61,6 @@ function RadialRing({
 export function HUD({
   hud,
   coinDataUrl,
-  showLyricsTicker,
   isLandscape,
   onPause,
   onToggleMute,
@@ -165,14 +164,14 @@ export function HUD({
               <div
                 className={`hud-score-pill ${hud.beatPulse > 0.55 ? 'beat-glow' : ''} ${hud.scoreDeltaPopup > 0 ? 'pulse' : ''}`}
               >
-                <span className="hud-score-val" id="hud-score">
+                <span className="hud-score-val tabular-nums" id="hud-score">
                   {hud.score.toLocaleString('he-IL')}
                 </span>
-                <span className="hud-dist-val" id="hud-distance">
+                <span className="hud-dist-val tabular-nums" id="hud-distance">
                   {hud.distance} מ׳
                 </span>
                 {hud.multiplier >= 2 && (
-                  <span className="hud-combo-chip" id="hud-combo-chip" dir="ltr">
+                  <span className="hud-combo-chip tabular-nums" id="hud-combo-chip" dir="ltr">
                     x{hud.multiplier}
                   </span>
                 )}
@@ -189,7 +188,7 @@ export function HUD({
                 aria-label="מטבעות בריצה"
               >
                 <img src={coinDataUrl} alt="" draggable={false} />
-                <span>{hud.coinsEarned}</span>
+                <span className="tabular-nums">{hud.coinsEarned}</span>
                 {hud.coinDeltaPopup > 0 && (
                   <span className="hud-delta-chip coin" id="hud-coin-delta" dir="ltr">
                     +{hud.coinDeltaPopup}
@@ -222,7 +221,7 @@ export function HUD({
               aria-label={hud.musicMuted ? 'הפעל מוזיקה' : 'השתק מוזיקה'}
               title={hud.musicMuted ? 'הפעל מוזיקה' : 'השתק מוזיקה'}
             >
-              {hud.musicMuted ? <MusicOffIcon /> : <MusicOnIcon />}
+              {hud.musicMuted ? <MusicOffIcon size={18} /> : <MusicOnIcon size={18} />}
             </button>
 
             <button
@@ -233,7 +232,7 @@ export function HUD({
               aria-label={hud.muted ? 'הפעל אפקטים' : 'השתק אפקטים'}
               title={hud.muted ? 'הפעל אפקטים' : 'השתק אפקטים'}
             >
-              {hud.muted ? <SoundOffIcon /> : <SoundOnIcon />}
+              {hud.muted ? <SoundOffIcon size={18} /> : <SoundOnIcon size={18} />}
             </button>
 
             <button
@@ -244,7 +243,7 @@ export function HUD({
               aria-label="השהה משחק"
               title="השהה משחק"
             >
-              <PauseIcon />
+              <PauseIcon size={18} />
             </button>
           </div>
         </div>
@@ -265,31 +264,22 @@ export function HUD({
             ))}
             {hud.boostExpiring && (
               <span className="boost-warning-pill" id="hud-boost-warning">
-                ⚠️ נגמר!
+                נגמר!
               </span>
             )}
           </div>
 
           {hud.rivalRemainingMeters !== null && hud.rivalName && (
             <div className="rival-pill" id="hud-rival-pill">
-              <span>🎯</span>
-              <span>{hud.rivalRemainingMeters} מ׳</span>
+              <span className="tabular-nums">{hud.rivalRemainingMeters} מ׳</span>
             </div>
           )}
         </div>
 
-        {/* Major-event compact toast banner (500m, Record Gate, Boost Activation) */}
+        {/* Major-event compact toast banner (500m, Record Gate, Boost Activation, Seagull) */}
         {hud.eventBanner && (
           <div className="hud-event-banner" id="hud-event-banner" role="status">
             {hud.eventBanner}
-          </div>
-        )}
-
-        {/* Subtle 1-line synced song lyric ticker tucked cleanly in the upper sky zone */}
-        {showLyricsTicker && !hud.musicMuted && hud.currentLyric && !hud.tutorialPrompt && (
-          <div className="hud-lyric-ticker" id="hud-lyric-ticker" aria-live="off">
-            <span>♪</span>
-            <span>{hud.currentLyric}</span>
           </div>
         )}
       </div>

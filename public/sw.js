@@ -1,4 +1,4 @@
-const CACHE_NAME = 'liroy-run-v7';
+const CACHE_NAME = 'liroy-run-v8';
 
 const CORE_ASSETS = [
   '/',
@@ -12,6 +12,9 @@ const CORE_ASSETS = [
   '/assets/skins/leroy_banana.png',
   '/assets/skins/leroy_cyber.png',
   '/assets/skins/leroy_king.png',
+  '/assets/skins/leroy_eggplant.png',
+  '/assets/skins/leroy_pirate.png',
+  '/assets/skins/leroy_poseidon.png',
 ];
 
 self.addEventListener('install', (event) => {

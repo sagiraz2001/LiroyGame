@@ -1,7 +1,20 @@
 import { updateLeroyAnimation } from './animation';
 import { GameAssets, getAssetsSummary } from './assets';
 import { SoundEngine } from './audio';
+import {
+  AERIAL_COLLECT_MIN_PLAYER_Y,
+  doesPlayerClearObstacleVertically,
+  GRAVITY_APEX,
+  GRAVITY_APEX_VY_THRESHOLD,
+  GRAVITY_DOWN,
+  GRAVITY_UP,
+  NORMAL_JUMP_IMPULSE,
+  PLAYER_SLIDE_HEIGHT,
+  PLAYER_STAND_HEIGHT,
+  RAMP_JUMP_IMPULSE,
+} from './physicsConstants';
 import { computeProjection, project, renderGame } from './renderer';
+import { DEFAULT_WORLD_ID, WorldId } from './worlds';
 import { DEFAULT_TRACK_ID, EquippedGear, MusicTrackId, UpgradeLevels } from './shopCatalog';
 import {
   BASE_START_SPEED,
@@ -25,6 +38,7 @@ import {
   InputAction,
   Lane,
   ObstacleEntity,
+  ObstacleVariant,
   Particle,
   PlayerState,
   RunMode,
@@ -60,11 +74,8 @@ const DELTA_POPUP_DURATION = 0.7;
 const EVENT_BANNER_DURATION = 1.6;
 const MILESTONE_STEP = 500;
 
-// Snappy asymmetric jump physics (high clearance, crisp landing!)
-const JUMP_IMPULSE = 9.0;
-const GRAVITY_UP = 30.0;
-const GRAVITY_APEX = 38.0;
-const GRAVITY_DOWN = 49.0;
+// Snappy asymmetric jump physics (unified with physicsConstants.ts)
+const JUMP_IMPULSE = NORMAL_JUMP_IMPULSE;
 const FAST_FALL_VY = -24.0;
 const COYOTE_TIME = 0.085;
 const INPUT_BUFFER_WINDOW = 0.13;
@@ -153,6 +164,7 @@ export class GameEngine {
   private bestDistance = 0;
   private isNewHighScore = false;
   private equippedGear: EquippedGear = {};
+  private equippedWorld: WorldId = DEFAULT_WORLD_ID;
   private upgrades: UpgradeLevels = {};
 
   private comboCount = 0;
@@ -1084,7 +1096,7 @@ export class GameEngine {
       this.player.coyoteTimer = Math.max(0, this.player.coyoteTimer - dt);
       this.player.y += this.player.vy * dt;
       const g =
-        Math.abs(this.player.vy) < 1.8
+        Math.abs(this.player.vy) < GRAVITY_APEX_VY_THRESHOLD
           ? GRAVITY_APEX
           : this.player.vy > 0
             ? GRAVITY_UP
@@ -1166,7 +1178,7 @@ export class GameEngine {
       const upgradePull =
         magnetLvl > 0 &&
         (c.kind === 'coin' || c.kind === 'banana') &&
-        c.yWorld < 1.25 &&
+        c.yWorld < 1.1 &&
         c.z < passiveMagnetZ &&
         c.z > -1.5 &&
         Math.abs(c.laneX - this.player.laneX) <= 1.25;
@@ -1185,19 +1197,22 @@ export class GameEngine {
       if (c.z <= 2.3 && c.z >= -1.55) {
         const laneHit = Math.abs(c.laneX - this.player.laneX) < (c.magnetized ? 0.96 : 0.6);
         let verticalHit = false;
+        const playerHeadY =
+          this.player.y + (this.player.isSliding ? PLAYER_SLIDE_HEIGHT : PLAYER_STAND_HEIGHT);
         if (c.magnetized) {
           verticalHit = true;
         } else if (c.yWorld < 0.45) {
+          // Ground collectibles: running or sliding grabs cleanly; high jump clears over them
           verticalHit = this.player.y <= 0.85;
-        } else if (c.yWorld >= 1.25) {
-          // High aerial fish / sky ribbons: MUST jump! Running at y=0 never collects.
+        } else if (c.yWorld >= 1.1) {
+          // Aerial fish (1.15-1.55) & sky ribbons: MUST jump! Running at y=0 never collects.
           verticalHit =
-            this.player.y >= 0.48 &&
-            this.player.y >= c.yWorld - 1.05 &&
-            this.player.y <= c.yWorld + 0.45;
+            this.player.y >= AERIAL_COLLECT_MIN_PLAYER_Y &&
+            this.player.y <= c.yWorld + 0.65 &&
+            playerHeadY >= c.yWorld - 0.15;
         } else {
-          // Mid-air parabolic arc items (0.45..1.25)
-          verticalHit = this.player.y >= c.yWorld - 0.58 && this.player.y <= c.yWorld + 0.55;
+          // Mid-air parabolic arc items (0.45..1.10)
+          verticalHit = this.player.y <= c.yWorld + 0.55 && playerHeadY >= c.yWorld - 0.18;
         }
 
         if (laneHit && verticalHit) {
@@ -1207,7 +1222,7 @@ export class GameEngine {
     }
     this.collectibles = this.collectibles.filter((c) => !c.collected && c.z > -7);
 
-    // Tighter fair obstacle hitboxes + Boost Ramps + throttled Near-Miss bonus
+    // Unified 3D world-space obstacle hitboxes + Boost Ramps + throttled Near-Miss bonus
     for (const o of this.obstacles) {
       const prevZ = o.z;
       o.z -= deltaDist;
@@ -1217,11 +1232,14 @@ export class GameEngine {
       }
 
       if (o.kind === 'ramp') {
-        if (!o.passed && o.z <= 1.2 && o.z >= -0.8 && Math.abs(o.lane - this.player.laneX) < 0.52 && this.player.y < 0.42) {
+        if (!o.passed && o.z <= 1.2 && o.z >= -0.8 && Math.abs(o.lane - this.player.laneX) < 0.52 && this.player.y < 0.45) {
           o.passed = true;
           this.player.isSliding = false;
+          this.player.slideTimer = 0;
+          this.player.slideGraceTimer = 0;
+          this.player.queuedSlideOnLand = false;
           this.player.isJumping = true;
-          this.player.vy = 13.6;
+          this.player.vy = RAMP_JUMP_IMPULSE;
           this.player.squashX = 0.78;
           this.player.squashY = 1.26;
           this.sound.playJump();
@@ -1234,14 +1252,14 @@ export class GameEngine {
       }
 
       if (prevZ >= -0.9 && o.z < -0.9) {
-        if (o.kind === 'low' && this.player.y > 0.25) {
+        if (o.kind === 'low' && this.player.y > 0.35) {
           this.obstaclesJumped++;
         }
         const laneDist = Math.abs(o.lane - this.player.laneX);
         const nearMiss =
           !o.passed &&
           ((laneDist > 0.47 && laneDist < 1.12) ||
-            (o.kind === 'low' && this.player.y > 0.44 && this.player.y < 0.82) ||
+            (o.kind === 'low' && this.player.y >= 0.72 && this.player.y < 1.08) ||
             (o.kind === 'high' && this.player.isSliding));
         if (nearMiss && this.tutorialStep === null) {
           o.passed = true;
@@ -1264,12 +1282,14 @@ export class GameEngine {
         if (this.player.invulnTimer > 0) {
           continue;
         }
-        const clearedLow =
-          o.kind === 'low' && (this.player.y >= 0.44 || this.player.hoverBoardTimer > 0);
-        const clearedHigh =
-          o.kind === 'high' && (this.player.isSliding || this.player.slideGraceTimer > 0) && this.player.y < 0.25;
-        const clearedFull = o.kind === 'full' && this.player.y >= 2.1;
-        if (!clearedLow && !clearedHigh && !clearedFull) {
+        const isSlidingOrGrace = this.player.isSliding || this.player.slideGraceTimer > 0;
+        const cleared = doesPlayerClearObstacleVertically(
+          o.kind,
+          this.player.y,
+          isSlidingOrGrace,
+          this.player.hoverBoardTimer > 0
+        );
+        if (!cleared) {
           this.handleObstacleImpact(o, proj);
           if (this.phase !== 'playing') {
             break;
@@ -2115,7 +2135,12 @@ export class GameEngine {
       seagulls: this.seagulls,
       buoys: this.buoys,
       isTitleDemo: this.phase === 'start',
+      worldId: this.equippedWorld,
     });
+  }
+
+  public setEquippedWorld(worldId: WorldId): void {
+    this.equippedWorld = worldId;
   }
 
   private buildStats(): RunStats {
@@ -2376,6 +2401,71 @@ export class GameEngine {
       setCameraZoom: (mode: CameraZoomMode) => {
         engine.setCameraZoom(mode);
       },
+      setDistance: (meters: number) => {
+        engine.distance = Math.max(0, meters);
+        engine.emitHud(true);
+      },
+      setWorld: (worldId: WorldId) => {
+        engine.equippedWorld = worldId;
+      },
+      clearObstacles: () => {
+        engine.obstacles = [];
+      },
+      clearCollectibles: () => {
+        engine.collectibles = [];
+      },
+      spawnTestObstacle: (
+        kind: 'low' | 'high' | 'full' | 'ramp',
+        lane: Lane = 0,
+        z = 12,
+        variant: ObstacleVariant = 0
+      ) => {
+        engine.obstacles.push({
+          id: 90000 + Math.floor(Math.random() * 10000),
+          kind,
+          lane,
+          z,
+          variant,
+          passed: false,
+          smashed: false,
+          smashTime: 0,
+          smashVx: 0,
+          smashVy: 0,
+          smashRot: 0,
+        });
+      },
+      spawnTestCollectible: (
+        kind: 'coin' | 'fish' | 'hummus' | 'banana' | 'eggplant' | 'beans',
+        lane: Lane = 0,
+        z = 12,
+        yWorld = 0.16
+      ) => {
+        engine.collectibles.push({
+          id: 95000 + Math.floor(Math.random() * 10000),
+          kind,
+          lane,
+          laneX: lane,
+          z,
+          yWorld,
+          bobPhase: 0,
+          isGolden: false,
+          collected: false,
+          magnetized: false,
+        });
+      },
+      getPhysicsSnapshot: () => ({
+        phase: engine.phase,
+        y: Number(engine.player.y.toFixed(3)),
+        vy: Number(engine.player.vy.toFixed(3)),
+        laneX: Number(engine.player.laneX.toFixed(3)),
+        isJumping: engine.player.isJumping,
+        isSliding: engine.player.isSliding,
+        hasShield: engine.player.hasShield,
+        score: engine.getCurrentScore(),
+        coinsEarned: engine.coinsEarned,
+        distance: Math.floor(engine.distance),
+        worldId: engine.equippedWorld,
+      }),
     };
   }
 }

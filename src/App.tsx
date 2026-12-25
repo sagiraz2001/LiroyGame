@@ -3,11 +3,22 @@ import { initAnalytics } from './firebase';
 import { createPlaceholderAssets, GameAssets, loadGameAssets } from './game/assets';
 import { SoundEngine } from './game/audio';
 import { GameEngine } from './game/engine';
-import { DEFAULT_TRACK_ID, MusicTrackId, UpgradeId } from './game/shopCatalog';
+import { DEFAULT_SKIN_ID, DEFAULT_TRACK_ID, isSkinId, MusicTrackId, UpgradeId } from './game/shopCatalog';
+import { DEFAULT_WORLD_ID, WorldId } from './game/worlds';
 import { CameraZoomMode, DuelTarget, HudSnapshot, InputAction, PlayerProfile, RunStats } from './game/types';
-import { ACHIEVEMENTS, hasClaimableAchievement, TIER_REWARDS } from './services/achievementsService';
+import {
+  ACHIEVEMENTS,
+  getClaimedTier,
+  hasClaimableAchievement,
+  TIER_REWARDS,
+} from './services/achievementsService';
 import { canClaimDailyReward } from './services/dailyRewardService';
-import { getClosestMissionHint, hasClaimableMission } from './services/missionsService';
+import {
+  ensureCurrentWeeklyMissions,
+  ensureTodayMissions,
+  getClosestMissionHint,
+  hasClaimableMission,
+} from './services/missionsService';
 import {
   loadCameraZoom,
   saveCameraZoom,
@@ -19,11 +30,13 @@ import {
   claimDailyStreakReward,
   claimWeeklyMission,
   consumePendingFreeShield,
+  equipWorld,
   grantDebugCoins,
   loadLocalProfile,
   openMysteryChest,
   purchaseShopItem,
   purchaseUpgrade,
+  purchaseWorld,
   recordRunToProfile,
   signInWithGoogle,
   signOutUser,
@@ -36,6 +49,7 @@ import {
   toggleMusicShuffle,
   useReviveToken,
 } from './services/profileService';
+import { DailyChallengeModal } from './components/DailyChallengeModal';
 import { DailyRewardModal } from './components/DailyRewardModal';
 import { FriendsModal } from './components/FriendsModal';
 import { GameOverModal } from './components/GameOverModal';
@@ -48,7 +62,15 @@ import { ReviveModal } from './components/ReviveModal';
 import { ShopModal } from './components/ShopModal';
 import { StartScreen } from './components/StartScreen';
 
-type ActiveModal = 'none' | 'shop' | 'friends' | 'missions' | 'daily' | 'chest' | 'profile';
+type ActiveModal =
+  | 'none'
+  | 'shop'
+  | 'friends'
+  | 'missions'
+  | 'daily'
+  | 'daily_challenge'
+  | 'chest'
+  | 'profile';
 
 const REVIVE_COST = 75;
 
@@ -265,6 +287,7 @@ export function App() {
   }, []);
 
   const syncEngineFromProfile = (p: PlayerProfile) => {
+    engineRef.current?.setEquippedWorld(p.equippedWorld ?? DEFAULT_WORLD_ID);
     engineRef.current?.syncProfile({
       highScore: p.highScore,
       bestDistance: p.bestDistance,
@@ -699,6 +722,23 @@ export function App() {
     setProfile(updated);
   };
 
+  const handleBuyWorld = (worldId: WorldId) => {
+    soundRef.current?.unlock();
+    const res = purchaseWorld(profileRef.current, worldId);
+    if (res.ok) {
+      soundRef.current?.playBuy();
+      setProfile(res.profile);
+    }
+    return res;
+  };
+
+  const handleEquipWorld = (worldId: WorldId) => {
+    soundRef.current?.unlock();
+    soundRef.current?.playEquip();
+    const updated = equipWorld(profileRef.current, worldId);
+    setProfile(updated);
+  };
+
   const handleClaimDailyReward = () => {
     soundRef.current?.unlock();
     const res = claimDailyStreakReward(profileRef.current);
@@ -859,10 +899,31 @@ export function App() {
     }
   };
 
+  const claimableDailyCount = ensureTodayMissions(profile.dailyMissions).missions.filter(
+    (m) => m.progress >= m.target && !m.claimed
+  ).length;
+  const claimableWeeklyCount = ensureCurrentWeeklyMissions(profile.weeklyMissions).missions.filter(
+    (m) => m.progress >= m.target && !m.claimed
+  ).length;
+  const claimableAchievementsCount = ACHIEVEMENTS.filter((a) => {
+    const claimed = getClaimedTier(profile, a.id);
+    return claimed < 3 && a.getProgress(profile) >= a.tiers[claimed];
+  }).length;
+  const claimableMissionsCount =
+    claimableDailyCount + claimableWeeklyCount + claimableAchievementsCount;
+
   const claimableMissions =
+    claimableMissionsCount > 0 ||
     hasClaimableMission(profile.dailyMissions, profile.weeklyMissions) ||
     hasClaimableAchievement(profile);
   const claimableDaily = canClaimDailyReward(profile);
+
+  const activeSkinKey =
+    profile.equipped.skin && isSkinId(profile.equipped.skin)
+      ? profile.equipped.skin
+      : DEFAULT_SKIN_ID;
+  const equippedSkinDataUrl =
+    assets.skins[activeSkinKey]?.dataUrl ?? assets.skins[DEFAULT_SKIN_ID]?.dataUrl ?? null;
 
   return (
     <main
@@ -926,6 +987,7 @@ export function App() {
           isLandscape={viewport.isLandscape}
           isOffline={isOffline}
           hasClaimableMissions={claimableMissions}
+          claimableMissionsCount={claimableMissionsCount}
           canClaimDaily={claimableDaily}
           pendingChests={profile.pendingChests ?? 0}
           showInstallHint={showInstallHint}
@@ -933,7 +995,7 @@ export function App() {
           onTriggerInstall={() => void handleTriggerInstall()}
           onDismissInstallHint={handleDismissInstallHint}
           onStart={handleStart}
-          onStartDailyChallenge={handleStartDailyChallenge}
+          onStartDailyChallenge={() => setActiveModal('daily_challenge')}
           onReplayTutorial={handleReplayTutorial}
           onToggleOrientation={() => void handleToggleOrientation()}
           onOpenShop={() => setActiveModal('shop')}
@@ -955,7 +1017,6 @@ export function App() {
         <HUD
           hud={hud}
           coinDataUrl={assets.coinDataUrl}
-          showLyricsTicker={profile.showLyricsTicker}
           isLandscape={viewport.isLandscape}
           onPause={handlePause}
           onToggleMute={handleToggleMute}
@@ -970,14 +1031,12 @@ export function App() {
           activeTrack={hud.activeTrack}
           ownedTracks={profile.ownedTracks}
           musicShuffle={profile.shuffleTracks}
-          showLyricsTicker={profile.showLyricsTicker}
           cameraZoom={cameraZoom}
           isLandscape={viewport.isLandscape}
           showGhost={profile.showGhost !== false}
           closestMissionHint={getClosestMissionHint(profile)}
           onSelectTrack={handleSelectTrackMidRun}
           onToggleShuffle={handleToggleShuffle}
-          onToggleLyricsTicker={handleToggleLyricsTicker}
           onToggleCameraZoom={handleToggleCameraZoom}
           onToggleOrientation={() => void handleToggleOrientation()}
           onToggleGhost={handleToggleGhost}
@@ -1031,8 +1090,11 @@ export function App() {
           previewingTrackId={isPreviewPlaying ? previewingTrackId : null}
           audioNeedsTap={Boolean(previewingTrackId && !isPreviewPlaying)}
           previewLyric={isPreviewPlaying ? previewLyric : null}
+          hasVocalTrack={(trackId) => soundRef.current?.hasVocalTrack(trackId) ?? false}
           onBuy={handleBuyItem}
           onBuyUpgrade={handleBuyUpgrade}
+          onBuyWorld={handleBuyWorld}
+          onEquipWorld={handleEquipWorld}
           onToggleEquip={handleToggleEquip}
           onToggleShuffle={handleToggleShuffle}
           onToggleLyricsTicker={handleToggleLyricsTicker}
@@ -1050,6 +1112,15 @@ export function App() {
           profile={profile}
           coinDataUrl={assets.coinDataUrl}
           onClaim={handleClaimDailyReward}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'daily_challenge' && (
+        <DailyChallengeModal
+          profile={profile}
+          coinDataUrl={assets.coinDataUrl}
+          onStartRun={handleStartDailyChallenge}
           onClose={() => setActiveModal('none')}
         />
       )}
@@ -1086,6 +1157,7 @@ export function App() {
       {activeModal === 'profile' && (
         <ProfileModal
           profile={profile}
+          equippedSkinDataUrl={equippedSkinDataUrl}
           authNotice={authNotice}
           onProfileUpdated={setProfile}
           onSignInGoogle={handleGoogleSignIn}

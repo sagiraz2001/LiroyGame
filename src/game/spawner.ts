@@ -164,9 +164,9 @@ export class Spawner {
       const hurdleLane = LANES[this.rowCount % 3];
       const coinLane = LANES[(this.rowCount + 1) % 3];
       obstacles.push(this.makeObstacle('low', hurdleLane, SPAWN_Z));
-      collectibles.push(this.makeCollectible('fish', hurdleLane, SPAWN_Z - 3.0, 1.5, true));
-      collectibles.push(this.makeCollectible('fish', hurdleLane, SPAWN_Z, 1.66, true));
-      collectibles.push(this.makeCollectible('fish', hurdleLane, SPAWN_Z + 3.0, 1.5, true));
+      collectibles.push(this.makeCollectible('fish', hurdleLane, SPAWN_Z - 3.0, 1.24, true));
+      collectibles.push(this.makeCollectible('fish', hurdleLane, SPAWN_Z, 1.50, true));
+      collectibles.push(this.makeCollectible('fish', hurdleLane, SPAWN_Z + 3.0, 1.24, true));
       if (activeCollectibles < 12) {
         collectibles.push(this.makeCollectible('coin', coinLane, SPAWN_Z - 2.4, 0.16));
         collectibles.push(this.makeCollectible('coin', coinLane, SPAWN_Z + 2.4, 0.16));
@@ -259,19 +259,19 @@ export class Spawner {
         if (item.kind === 'low' && this.rand() < 0.74) {
           const arcRoll = this.rand();
           if (arcRoll < 0.25) {
-            // 3-fish parabolic rainbow jump arc over the hurdle!
-            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z - 2.8, 1.42));
-            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z, 1.66));
-            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z + 2.8, 1.42));
+            // 3-fish parabolic rainbow jump arc over the hurdle (1.15 - 1.55 band)
+            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z - 2.8, 1.24));
+            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z, 1.50));
+            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z + 2.8, 1.24));
             placedSpecial = true;
           } else {
             const arcOffsets = [-5.6, -2.8, 0, 2.8, 5.6];
-            const arcHeights = [0.34, 1.04, 1.64, 1.04, 0.34];
+            const arcHeights = [0.34, 1.05, 1.48, 1.05, 0.34];
             const useCoins = this.rand() < 0.35;
             arcOffsets.forEach((dz, idx) => {
               const isPeakFish = idx === 2 && !placedSpecial && this.rand() < 0.65;
               if (isPeakFish) {
-                collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z + dz, 1.64));
+                collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z + dz, 1.48));
                 placedSpecial = true;
               } else {
                 collectibles.push(
@@ -299,7 +299,7 @@ export class Spawner {
 
     if (!safeLaneHasHurdle && extraGapZ === 0) {
       if (phase >= 2 && this.rand() < 0.08 && activeCollectibles < 10) {
-        // Wooden Boost Ramp launching Leroy into a high sky ribbon!
+        // Wooden Boost Ramp launching Leroy into a high sky ribbon (2.20 - 2.60)
         obstacles.push(this.makeObstacle('ramp', safeLane, SPAWN_Z));
         for (let i = 0; i < 4; i++) {
           collectibles.push(
@@ -307,7 +307,7 @@ export class Spawner {
               i === 2 ? 'fish' : 'coin',
               safeLane,
               SPAWN_Z + 8 + i * 4.5,
-              1.95 + Math.sin((i / 3) * Math.PI) * 0.5,
+              2.15 + Math.sin((i / 3) * Math.PI) * 0.45,
               i === 2
             )
           );
@@ -341,13 +341,13 @@ export class Spawner {
         } else if (roll < 0.80) {
           collectibles.push(this.makeCollectible('eggplant', safeLane, SPAWN_Z, 0.18));
         } else {
-          // Standalone parabolic aerial fish jump arc (unmistakably hovering above head height!)
+          // Standalone parabolic aerial fish jump arc (1.15 - 1.55 catch band!)
           if (activeCollectibles < 9) {
             collectibles.push(this.makeCollectible('coin', safeLane, SPAWN_Z - 3.0, 1.0));
-            collectibles.push(this.makeCollectible('fish', safeLane, SPAWN_Z, 1.58));
+            collectibles.push(this.makeCollectible('fish', safeLane, SPAWN_Z, 1.42));
             collectibles.push(this.makeCollectible('coin', safeLane, SPAWN_Z + 3.0, 1.0));
           } else {
-            collectibles.push(this.makeCollectible('fish', safeLane, SPAWN_Z, 1.58));
+            collectibles.push(this.makeCollectible('fish', safeLane, SPAWN_Z, 1.42));
           }
         }
       }
@@ -366,7 +366,7 @@ export class Spawner {
       if (this.rand() < 0.45) {
         collectibles.push(this.makeCollectible('eggplant', nextSafeLane, midZ, 0.16));
       } else {
-        collectibles.push(this.makeCollectible('fish', nextSafeLane, midZ, 1.58));
+        collectibles.push(this.makeCollectible('fish', nextSafeLane, midZ, 1.42));
       }
     }
 

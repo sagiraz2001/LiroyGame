@@ -17,14 +17,14 @@ interface PauseOverlayProps {
   activeTrack: MusicTrackId;
   ownedTracks: MusicTrackId[];
   musicShuffle: boolean;
-  showLyricsTicker: boolean;
+  showLyricsTicker?: boolean;
   cameraZoom: CameraZoomMode;
   isLandscape: boolean;
   showGhost?: boolean;
   closestMissionHint?: string | null;
   onSelectTrack: (trackId: MusicTrackId) => void;
   onToggleShuffle: () => void;
-  onToggleLyricsTicker: () => void;
+  onToggleLyricsTicker?: () => void;
   onToggleCameraZoom: () => void;
   onToggleOrientation: () => void;
   onToggleGhost?: () => void;
@@ -41,14 +41,12 @@ export function PauseOverlay({
   activeTrack,
   ownedTracks,
   musicShuffle,
-  showLyricsTicker,
   cameraZoom,
   isLandscape,
   showGhost = true,
   closestMissionHint,
   onSelectTrack,
   onToggleShuffle,
-  onToggleLyricsTicker,
   onToggleCameraZoom,
   onToggleOrientation,
   onToggleGhost,
@@ -152,14 +150,6 @@ export function PauseOverlay({
                     onClick={onToggleShuffle}
                   >
                     {musicShuffle ? 'ערבוב פעיל' : 'ערבוב'}
-                  </button>
-                  <button
-                    type="button"
-                    id="pause-lyrics-btn"
-                    className={`pause-shuffle-pill ${showLyricsTicker ? 'active' : ''}`}
-                    onClick={onToggleLyricsTicker}
-                  >
-                    שורות
                   </button>
                 </div>
               </div>

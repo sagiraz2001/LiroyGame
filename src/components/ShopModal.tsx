@@ -15,11 +15,17 @@ import {
   UPGRADE_DEFS,
   UpgradeId,
 } from '../game/shopCatalog';
+import {
+  DEFAULT_WORLD_ID,
+  WORLD_CATALOG,
+  WorldId,
+} from '../game/worlds';
 import { PlayerProfile } from '../game/types';
 import {
   BagIcon,
   BoltIcon,
   CrownIcon,
+  GlobeIcon,
   MusicOnIcon,
   SparkleIcon,
   TrophyIcon,
@@ -31,11 +37,14 @@ interface ShopModalProps {
   previewingTrackId: MusicTrackId | null;
   audioNeedsTap?: boolean;
   previewLyric: string | null;
+  hasVocalTrack?: (trackId: MusicTrackId) => boolean;
   onBuy: (itemId: string) => { ok: true } | { ok: false; error: string };
   onBuyUpgrade: (upgradeId: UpgradeId) => { ok: true } | { ok: false; error: string };
+  onBuyWorld?: (worldId: WorldId) => { ok: true } | { ok: false; error: string };
+  onEquipWorld?: (worldId: WorldId) => void;
   onToggleEquip: (itemId: string) => void;
   onToggleShuffle: () => void;
-  onToggleLyricsTicker: () => void;
+  onToggleLyricsTicker?: () => void;
   onPreviewTrack: (trackId: MusicTrackId) => void;
   onStopPreview: () => void;
   onClose: () => void;
@@ -47,11 +56,13 @@ export function ShopModal({
   previewingTrackId,
   audioNeedsTap = false,
   previewLyric,
+  hasVocalTrack,
   onBuy,
   onBuyUpgrade,
+  onBuyWorld,
+  onEquipWorld,
   onToggleEquip,
   onToggleShuffle,
-  onToggleLyricsTicker,
   onPreviewTrack,
   onStopPreview,
   onClose,
@@ -200,6 +211,8 @@ export function ShopModal({
                 <SparkleIcon />
               ) : cat.id === 'effect' ? (
                 <TrophyIcon />
+              ) : cat.id === 'world' ? (
+                <GlobeIcon />
               ) : cat.id === 'upgrade' ? (
                 <BoltIcon />
               ) : (
@@ -211,9 +224,99 @@ export function ShopModal({
         </div>
 
         <div className="shop-items-list">
+          {category === 'world' &&
+            WORLD_CATALOG.map((w) => {
+              const owned =
+                Boolean(w.isDefaultFree) ||
+                (profile.ownedWorlds ?? [DEFAULT_WORLD_ID]).includes(w.id);
+              const equipped = (profile.equippedWorld ?? DEFAULT_WORLD_ID) === w.id;
+              const canAfford = profile.coinsBalance >= w.price;
+
+              return (
+                <div
+                  key={w.id}
+                  className={`shop-item-row world-shop-row ${equipped ? 'equipped' : ''}`}
+                  id={`shop-item-world-${w.id}`}
+                >
+                  <div
+                    className="world-preview-swatch"
+                    style={{
+                      background: `linear-gradient(135deg, ${w.previewStops.day} 0%, ${w.previewStops.sunset} 52%, ${w.previewStops.night} 100%)`,
+                      borderColor: w.previewStops.accent,
+                    }}
+                    aria-hidden="true"
+                  >
+                    <span
+                      className="world-swatch-sea"
+                      style={{ backgroundColor: w.previewStops.sea }}
+                    />
+                    <span
+                      className="world-swatch-accent"
+                      style={{ backgroundColor: w.previewStops.accent }}
+                    />
+                  </div>
+                  <div className="shop-item-info">
+                    <div className="shop-item-name">
+                      <span>{w.name}</span>
+                      {w.isDefaultFree ? (
+                        <span className="free-tag">חינם</span>
+                      ) : (
+                        owned && <span className="owned-tag">בבעלותך</span>
+                      )}
+                    </div>
+                    <div className="shop-item-desc">{w.description}</div>
+                    <div className="world-cycle-strip" aria-label="מחזור יום ולילה">
+                      <span>זריחה</span>
+                      <span>→</span>
+                      <span>צהריים</span>
+                      <span>→</span>
+                      <span>שקיעה</span>
+                      <span>→</span>
+                      <span>לילה</span>
+                    </div>
+                  </div>
+                  <div className="shop-row-actions">
+                    {!owned ? (
+                      <button
+                        type="button"
+                        id={`buy-world-${w.id}`}
+                        className="shop-action-btn buy"
+                        disabled={!canAfford}
+                        onClick={() => {
+                          const res = onBuyWorld?.(w.id);
+                          if (res?.ok) {
+                            setFeedback({ kind: 'success', text: `תתחדש! "${w.name}" נרכש והופעל` });
+                          } else if (res && !res.ok) {
+                            setFeedback({ kind: 'error', text: res.error });
+                          }
+                        }}
+                      >
+                        <img src={assets.coinDataUrl} alt="" style={{ width: 15, height: 15 }} />
+                        <span>{w.price.toLocaleString('he-IL')}</span>
+                      </button>
+                    ) : equipped ? (
+                      <span className="shop-active-pill">פעיל ✓</span>
+                    ) : (
+                      <button
+                        type="button"
+                        id={`equip-world-${w.id}`}
+                        className="shop-action-btn equip"
+                        onClick={() => {
+                          onEquipWorld?.(w.id);
+                          setFeedback({ kind: 'success', text: `העולם "${w.name}" הופעל!` });
+                        }}
+                      >
+                        הפעל
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
           {category === 'music' && (
             <>
-              <div className="music-toggles-row" id="shop-music-toggles">
+              <div className="music-toggles-row single" id="shop-music-toggles">
                 <button
                   type="button"
                   id="shop-shuffle-btn"
@@ -222,15 +325,6 @@ export function ShopModal({
                 >
                   <span>🔀 ערבוב שירים בבעלותי</span>
                   <span className="toggle-state">{profile.shuffleTracks ? 'פעיל ✓' : 'כבוי'}</span>
-                </button>
-                <button
-                  type="button"
-                  id="shop-lyrics-btn"
-                  className={`music-toggle-card ${profile.showLyricsTicker ? 'active' : ''}`}
-                  onClick={onToggleLyricsTicker}
-                >
-                  <span>💬 שורות מהשיר</span>
-                  <span className="toggle-state">{profile.showLyricsTicker ? 'פעיל ✓' : 'כבוי'}</span>
                 </button>
               </div>
               {audioNeedsTap && (
@@ -298,7 +392,7 @@ export function ShopModal({
                   </div>
                 );
               })
-            : filteredItems.map((item) => {
+            : category !== 'world' && filteredItems.map((item) => {
                 const isMusic = item.category === 'music';
                 const owned = isMusic
                   ? Boolean(item.isDefaultFree) || profile.ownedTracks.includes(item.id as MusicTrackId)
@@ -341,6 +435,11 @@ export function ShopModal({
                         ) : (
                           isMusic && owned && <span className="owned-tag">בבעלותך</span>
                         )}
+                        {isMusic && (
+                          <span className={`audio-mode-tag ${hasVocalTrack?.(item.id as MusicTrackId) ? 'vocal' : 'synth'}`}>
+                            {hasVocalTrack?.(item.id as MusicTrackId) ? 'כולל שירה' : 'אינסטרומנטלי'}
+                          </span>
+                        )}
                       </div>
                       {isMusic && item.genreTag && (
                         <div className="genre-bpm-tag" dir="ltr">
@@ -348,6 +447,18 @@ export function ShopModal({
                         </div>
                       )}
                       <div className="shop-item-desc">{item.description}</div>
+                      {isMusic && (isPreviewing || equipped) && item.lyricLines && item.lyricLines.length > 0 && (
+                        <div className="shop-track-lyrics" aria-label="מילות השיר">
+                          {item.lyricLines.map((line, lIdx) => (
+                            <div
+                              key={lIdx}
+                              className={`shop-track-lyric-line ${isPreviewing && previewLyric === line ? 'active' : ''}`}
+                            >
+                              ♪ {line}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div className="shop-row-actions" onClick={(e) => e.stopPropagation()}>

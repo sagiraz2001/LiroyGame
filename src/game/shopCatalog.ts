@@ -2,6 +2,7 @@ export type ShopCategory =
   | 'outfit'
   | 'trail'
   | 'effect'
+  | 'world'
   | 'upgrade'
   | 'music';
 
@@ -9,8 +10,11 @@ export type SkinId =
   | 'skin_default'
   | 'skin_diver'
   | 'skin_chef'
-  | 'skin_cyber'
   | 'skin_banana'
+  | 'skin_eggplant'
+  | 'skin_pirate'
+  | 'skin_cyber'
+  | 'skin_poseidon'
   | 'skin_king';
 
 export const DEFAULT_SKIN_ID: SkinId = 'skin_default';
@@ -19,8 +23,11 @@ export const SKIN_IDS: readonly SkinId[] = [
   'skin_default',
   'skin_diver',
   'skin_chef',
-  'skin_cyber',
   'skin_banana',
+  'skin_eggplant',
+  'skin_pirate',
+  'skin_cyber',
+  'skin_poseidon',
   'skin_king',
 ] as const;
 
@@ -31,6 +38,9 @@ export const SKIN_ASSET_PATHS: Record<SkinId, string> = {
   skin_cyber: '/assets/skins/leroy_cyber.png',
   skin_diver: '/assets/skins/leroy_diver.png',
   skin_banana: '/assets/skins/leroy_banana.png',
+  skin_eggplant: '/assets/skins/leroy_eggplant.png',
+  skin_pirate: '/assets/skins/leroy_pirate.png',
+  skin_poseidon: '/assets/skins/leroy_poseidon.png',
 };
 
 export type CosmeticSlot = 'skin' | 'trail' | 'effect' | 'music';
@@ -57,14 +67,7 @@ export const LEGACY_OUTFIT_TO_SKIN: Record<string, SkinId> = {
 };
 
 export function isSkinId(id: string): id is SkinId {
-  return (
-    id === 'skin_default' ||
-    id === 'skin_diver' ||
-    id === 'skin_chef' ||
-    id === 'skin_cyber' ||
-    id === 'skin_banana' ||
-    id === 'skin_king'
-  );
+  return (SKIN_IDS as readonly string[]).includes(id);
 }
 
 export function migrateOutfitToSkin(id: string | undefined): SkinId | null {
@@ -158,6 +161,7 @@ export const SHOP_CATEGORIES: ReadonlyArray<{
   { id: 'outfit', label: 'סגנונות', emoji: '🧥' },
   { id: 'trail', label: 'שובלים', emoji: '✨' },
   { id: 'effect', label: 'חגיגות', emoji: '🎉' },
+  { id: 'world', label: 'עולמות', emoji: '🌍' },
   { id: 'upgrade', label: 'שדרוגים', emoji: '⚡' },
   { id: 'music', label: 'מוזיקה', emoji: '🎵' },
 ] as const;
@@ -214,6 +218,30 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     accentColor: '#FFB800',
   },
   {
+    id: 'skin_eggplant',
+    category: 'outfit',
+    slot: 'skin',
+    skinId: 'skin_eggplant',
+    previewImage: '/assets/skins/leroy_eggplant.png',
+    name: 'גיבור החציל',
+    description: 'שריון חציל סגול, גלימת עלים, כתר ירוק וחכת גפן מוזהבת',
+    price: 1100,
+    badgeEmoji: '🍆',
+    accentColor: '#A855F7',
+  },
+  {
+    id: 'skin_pirate',
+    category: 'outfit',
+    slot: 'skin',
+    skinId: 'skin_pirate',
+    previewImage: '/assets/skins/leroy_pirate.png',
+    name: 'קפטן הפיראט',
+    description: 'מעיל פיראטים כחול, כובע נוצות, רטייה עם דג וחכת מטבע זהב',
+    price: 1200,
+    badgeEmoji: '🏴‍☠️',
+    accentColor: '#38BDF8',
+  },
+  {
     id: 'skin_cyber',
     category: 'outfit',
     slot: 'skin',
@@ -224,6 +252,18 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
     price: 1300,
     badgeEmoji: '🤖',
     accentColor: '#00D4FF',
+  },
+  {
+    id: 'skin_poseidon',
+    category: 'outfit',
+    slot: 'skin',
+    skinId: 'skin_poseidon',
+    previewImage: '/assets/skins/leroy_poseidon.png',
+    name: 'נסיך האלמוגים',
+    description: 'שריון קשקשי ים, כתר אלמוגים, גלימת רשת וחכת קלשון זהב',
+    price: 1550,
+    badgeEmoji: '🔱',
+    accentColor: '#2DD4BF',
   },
   {
     id: 'skin_king',

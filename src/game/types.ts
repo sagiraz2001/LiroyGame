@@ -381,6 +381,8 @@ export interface PlayerProfile {
   equippedTitle?: string | null;
   ownedItems: string[];
   equipped: EquippedGear;
+  ownedWorlds?: import('./worlds').WorldId[];
+  equippedWorld?: import('./worlds').WorldId;
   upgrades: UpgradeLevels;
   dailyMissions?: DailyMissionsState;
   weeklyMissions?: WeeklyMissionsState;
@@ -478,6 +480,35 @@ export interface LiroyDebugHandle {
   addTestCoins: (amount: number) => void;
   setMuted: (muted: boolean) => void;
   setCameraZoom?: (mode: CameraZoomMode) => void;
+  setDistance?: (meters: number) => void;
+  setWorld?: (worldId: import('./worlds').WorldId) => void;
+  clearObstacles?: () => void;
+  clearCollectibles?: () => void;
+  spawnTestObstacle?: (
+    kind: 'low' | 'high' | 'full' | 'ramp',
+    lane?: Lane,
+    z?: number,
+    variant?: ObstacleVariant
+  ) => void;
+  spawnTestCollectible?: (
+    kind: 'coin' | 'fish' | 'hummus' | 'banana' | 'eggplant' | 'beans',
+    lane?: Lane,
+    z?: number,
+    yWorld?: number
+  ) => void;
+  getPhysicsSnapshot?: () => {
+    phase: GamePhase;
+    y: number;
+    vy: number;
+    laneX: number;
+    isJumping: boolean;
+    isSliding: boolean;
+    hasShield: boolean;
+    score: number;
+    coinsEarned: number;
+    distance: number;
+    worldId: import('./worlds').WorldId;
+  };
 }
 
 declare global {
