@@ -970,11 +970,14 @@ export async function signInWithGoogle(): Promise<SignInResult> {
         ? String((err as { code?: unknown }).code)
         : '';
 
-    if (code === 'auth/popup-blocked' && isIosStandalone) {
+    if (
+      (code === 'auth/popup-blocked' || code === 'auth/popup-closed-by-user') &&
+      isIosStandalone
+    ) {
       return {
         ok: false,
         reason: 'error',
-        message: `החלון הקופץ נחסם באפליקציית הבית באייפון. אפשרו חלונות קופצים בהגדרות Safari או התחברו דרך הדפדפן (${code}).`,
+        message: `החלון הקופץ נחסם באפליקציית הבית באייפון. כבו זמנית את "חסימת חלונות קופצים" בהגדרות האייפון ← Safari ונסו שוב (${code}).`,
       };
     }
 

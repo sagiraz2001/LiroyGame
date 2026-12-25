@@ -1921,15 +1921,15 @@ export class GameEngine {
         this.goldenRushTimer <= 0
       ) {
         this.nextSeagullDist += SEAGULL_EVENT_STEP;
-        this.seagullTimer = 8.0;
-        this.seagullSwoopsLeft = 2;
+        this.seagullTimer = 9.0;
+        this.seagullSwoopsLeft = 3;
         this.seagullRobbedInEvent = false;
         this.seagullPhase = 'warning';
-        this.seagullSubTimer = 1.15;
+        this.seagullSubTimer = 1.1;
         this.seagullLane = this.player.targetLane;
         this.seagullZ = 56;
         this.sound.playSeagullSquawk();
-        this.showEventBanner('🦅 מתקפת השחף הגנב!');
+        this.showEventBanner('מתקפת השחף הגנב!');
       }
       return;
     }
@@ -1939,11 +1939,11 @@ export class GameEngine {
       this.seagullSubTimer -= dt;
       if (this.seagullSubTimer <= 0) {
         this.seagullPhase = 'swoop';
-        this.seagullZ = 52;
+        this.seagullZ = 48;
         this.sound.playSeagullSquawk();
       }
     } else if (this.seagullPhase === 'swoop') {
-      this.seagullZ -= 44 * dt;
+      this.seagullZ -= 48 * dt;
       if (
         this.seagullZ <= 1.2 &&
         this.seagullZ >= -1.0 &&
@@ -1957,24 +1957,40 @@ export class GameEngine {
         if (this.player.hasShield) {
           this.player.hasShield = false;
           this.player.invulnTimer = 1.2;
+          const dropped = Math.min(this.coinsEarned, 8);
+          this.coinsEarned = Math.max(0, this.coinsEarned - dropped);
           this.sound.playShieldBreak();
-          this.showEventBanner('🛡️ החומוס בלם את השחף!');
+          this.showEventBanner('החומוס בלם את השחף!');
+          this.seagullZ = -3;
         } else {
-          const stolen = Math.min(this.coinsEarned, 25);
-          this.coinsEarned = Math.max(0, this.coinsEarned - stolen);
-          this.player.invulnTimer = 1.2;
-          this.shakeMagnitude = Math.max(this.shakeMagnitude, 9);
-          this.sound.playCrash();
-          this.showEventBanner(stolen > 0 ? `🦅 השחף גנב ${stolen} מטבעות!` : '🦅 השחף שרט אותך!');
+          this.seagullPhase = 'idle';
+          this.seagullTimer = 0;
+          this.killedBy = 'seagull';
+          const proj = this.getProjection(0);
+          const pPos = project(proj, this.player.laneX, 0, this.player.y + 0.7);
+          this.triggerHaptic([50, 30, 60]);
+          this.hitStopTimer = 0.035;
+          if (!this.reviveUsed) {
+            this.phase = 'revive';
+            this.reviveTimer = 4.0;
+            this.lastHitFxX = pPos.x;
+            this.lastHitFxY = pPos.y;
+            this.shakeMagnitude = 12;
+            this.player.hitTimer = 0.35;
+            this.sound.playCrash();
+            this.emitHud(true);
+          } else {
+            this.triggerGameOver(pPos.x, pPos.y);
+          }
+          return;
         }
-        this.seagullZ = -3;
       }
 
       if (this.seagullZ < -2.5) {
         this.seagullSwoopsLeft -= 1;
-        if (this.seagullSwoopsLeft > 0 && this.seagullTimer > 1.8) {
+        if (this.seagullSwoopsLeft > 0 && this.seagullTimer > 1.6) {
           this.seagullPhase = 'warning';
-          this.seagullSubTimer = 1.15;
+          this.seagullSubTimer = 1.1;
           this.seagullLane = this.player.targetLane;
           this.seagullZ = 56;
           this.sound.playSeagullSquawk();
@@ -1983,8 +1999,26 @@ export class GameEngine {
           this.seagullTimer = 0;
           if (!this.seagullRobbedInEvent) {
             this.seagullsSurvived++;
-            this.addScoreDelta(40);
-            this.showEventBanner('🦅 שרדת את השחף! +40');
+            this.addCoinDelta(30);
+            this.addScoreDelta(50);
+            this.sound.playNewHighScore();
+            this.showEventBanner('+30 בונוס שחף!');
+            // Drop a celebratory arc of golden fish & bonus coins
+            const lanes: Lane[] = [-1, 0, 1];
+            lanes.forEach((ln, idx) => {
+              this.collectibles.push({
+                id: 80000 + Math.floor(this.time * 100) + idx,
+                kind: idx === 1 ? 'fish' : 'coin',
+                lane: ln,
+                laneX: ln,
+                z: 42 + idx * 4,
+                yWorld: idx === 1 ? 1.55 : 0.25,
+                bobPhase: idx,
+                isGolden: true,
+                collected: false,
+                magnetized: false,
+              });
+            });
           }
         }
       }
