@@ -147,7 +147,9 @@ export class Spawner {
     obstacles: ObstacleEntity[],
     collectibles: CollectibleEntity[],
     goldenRushActive = false,
-    canSpawnBoost = true
+    canSpawnBoost = true,
+    canSpawnHummus = true,
+    goldenFishBonusChance = 0
   ): void {
     this.distSinceHummus += deltaDist;
     this.distSinceBeans += deltaDist;
@@ -260,9 +262,9 @@ export class Spawner {
           const arcRoll = this.rand();
           if (arcRoll < 0.25) {
             // 3-fish parabolic rainbow jump arc over the hurdle (1.15 - 1.55 band)
-            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z - 2.8, 1.24));
-            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z, 1.50));
-            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z + 2.8, 1.24));
+            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z - 2.8, 1.24, this.rand() < goldenFishBonusChance));
+            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z, 1.50, this.rand() < goldenFishBonusChance));
+            collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z + 2.8, 1.24, this.rand() < goldenFishBonusChance));
             placedSpecial = true;
           } else {
             const arcOffsets = [-5.6, -2.8, 0, 2.8, 5.6];
@@ -271,7 +273,9 @@ export class Spawner {
             arcOffsets.forEach((dz, idx) => {
               const isPeakFish = idx === 2 && !placedSpecial && this.rand() < 0.65;
               if (isPeakFish) {
-                collectibles.push(this.makeCollectible('fish', item.lane, SPAWN_Z + dz, 1.48));
+                collectibles.push(
+                  this.makeCollectible('fish', item.lane, SPAWN_Z + dz, 1.48, this.rand() < goldenFishBonusChance)
+                );
                 placedSpecial = true;
               } else {
                 collectibles.push(
@@ -295,7 +299,7 @@ export class Spawner {
     const shouldSpawnBeans =
       canSpawnBoost && !turboActive && this.distSinceBeans >= this.nextBeansInterval;
     const shouldSpawnHummus =
-      canSpawnBoost && !hasShield && this.distSinceHummus >= this.nextHummusInterval;
+      canSpawnBoost && canSpawnHummus && !hasShield && this.distSinceHummus >= this.nextHummusInterval;
 
     if (!safeLaneHasHurdle && extraGapZ === 0) {
       if (phase >= 2 && this.rand() < 0.08 && activeCollectibles < 10) {
@@ -342,12 +346,13 @@ export class Spawner {
           collectibles.push(this.makeCollectible('eggplant', safeLane, SPAWN_Z, 0.18));
         } else {
           // Standalone parabolic aerial fish jump arc (1.15 - 1.55 catch band!)
+          const fishGolden = this.rand() < goldenFishBonusChance;
           if (activeCollectibles < 9) {
             collectibles.push(this.makeCollectible('coin', safeLane, SPAWN_Z - 3.0, 1.0));
-            collectibles.push(this.makeCollectible('fish', safeLane, SPAWN_Z, 1.42));
+            collectibles.push(this.makeCollectible('fish', safeLane, SPAWN_Z, 1.42, fishGolden));
             collectibles.push(this.makeCollectible('coin', safeLane, SPAWN_Z + 3.0, 1.0));
           } else {
-            collectibles.push(this.makeCollectible('fish', safeLane, SPAWN_Z, 1.42));
+            collectibles.push(this.makeCollectible('fish', safeLane, SPAWN_Z, 1.42, fishGolden));
           }
         }
       }
@@ -366,7 +371,9 @@ export class Spawner {
       if (this.rand() < 0.45) {
         collectibles.push(this.makeCollectible('eggplant', nextSafeLane, midZ, 0.16));
       } else {
-        collectibles.push(this.makeCollectible('fish', nextSafeLane, midZ, 1.42));
+        collectibles.push(
+          this.makeCollectible('fish', nextSafeLane, midZ, 1.42, this.rand() < goldenFishBonusChance)
+        );
       }
     }
 

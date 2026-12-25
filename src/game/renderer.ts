@@ -1293,29 +1293,48 @@ function drawCollectible(
       ctx.restore();
     }
   } else {
-    // Tight grounded contact shadow directly beneath ground-level items
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
+    // Tight grounded contact shadow directly beneath ground-level items (shrinks & fades when magnetized upward!)
+    const liftShrink = c.magnetized ? Math.max(0.22, 1 - c.yWorld * 0.48) : 1;
+    const shadowAlpha = c.magnetized ? Math.max(0.12, 0.42 - c.yWorld * 0.18) : 0.42;
+    ctx.fillStyle = `rgba(15, 23, 42, ${shadowAlpha.toFixed(2)})`;
     ctx.beginPath();
-    ctx.ellipse(ground.x, ground.y, 19 * gScale, 6.2 * gScale, 0, 0, Math.PI * 2);
+    ctx.ellipse(ground.x, ground.y, 19 * gScale * liftShrink, 6.2 * gScale * liftShrink, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Curved magnetic energy beam for BOTH Turbo (gold) and Super Magnet (cyan)
-  if (c.magnetized && (player.turboTimer > 0 || player.magnetTimer > 0)) {
-    const pPos = project(proj, player.laneX, 0, player.y + 0.5);
-    const midX = (pos.x + pPos.x) * 0.5;
-    const midY = Math.min(pos.y, pPos.y) - 24 * s;
-    ctx.save();
-    ctx.strokeStyle =
-      player.turboTimer > 0 ? 'rgba(250, 204, 21, 0.52)' : 'rgba(34, 211, 238, 0.58)';
-    ctx.lineWidth = Math.max(1.4, 2.8 * s);
-    ctx.setLineDash([6, 5]);
-    ctx.beginPath();
-    ctx.moveTo(pos.x, pos.y - iconSize * 0.36);
-    ctx.quadraticCurveTo(midX, midY, pPos.x, pPos.y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.restore();
+  // Sleek 2-3 fading golden/aqua magnetic streak trail points + curved energy beam
+  if (c.magnetized) {
+    if (c.magnetTrail && c.magnetTrail.length > 0) {
+      ctx.save();
+      const trailColor =
+        player.magnetTimer > 0 ? '34, 211, 238' : '255, 184, 0';
+      c.magnetTrail.forEach((pt, idx) => {
+        const tp = project(proj, pt.laneX, pt.z, pt.yWorld);
+        const alpha = Math.max(0.12, 0.55 - idx * 0.18);
+        const rad = Math.max(2.2, (8 - idx * 2) * tp.scale * proj.viewportScale);
+        ctx.fillStyle = `rgba(${trailColor}, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(tp.x, tp.y - iconSize * 0.18, rad, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.restore();
+    }
+    if (player.turboTimer > 0 || player.magnetTimer > 0) {
+      const pPos = project(proj, player.laneX, 0, player.y + (player.isSliding ? 0.30 : 0.72));
+      const midX = (pos.x + pPos.x) * 0.5;
+      const midY = Math.min(pos.y, pPos.y) - 24 * s;
+      ctx.save();
+      ctx.strokeStyle =
+        player.turboTimer > 0 ? 'rgba(250, 204, 21, 0.52)' : 'rgba(34, 211, 238, 0.58)';
+      ctx.lineWidth = Math.max(1.4, 2.8 * s);
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(pos.x, pos.y - iconSize * 0.36);
+      ctx.quadraticCurveTo(midX, midY, pPos.x, pPos.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
   }
 
   // Subtle radial glow halo (blue-gold dual halo for aerial fish!)

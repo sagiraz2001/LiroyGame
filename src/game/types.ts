@@ -181,6 +181,8 @@ export interface CollectibleEntity {
   isGolden?: boolean;
   collected: boolean;
   magnetized: boolean;
+  magnetTime?: number;
+  magnetTrail?: Array<{ laneX: number; z: number; yWorld: number }>;
 }
 
 export interface Particle {
@@ -496,6 +498,16 @@ export interface LiroyDebugHandle {
     z?: number,
     yWorld?: number
   ) => void;
+  setUpgrades?: (upgrades: Partial<Record<import('./shopCatalog').UpgradeId, number>>) => void;
+  getCollectiblesSnapshot?: () => Array<{
+    kind: RunCollectibleKind;
+    lane: number;
+    laneX: number;
+    z: number;
+    yWorld: number;
+    magnetized: boolean;
+    collected: boolean;
+  }>;
   getPhysicsSnapshot?: () => {
     phase: GamePhase;
     y: number;
@@ -508,6 +520,10 @@ export interface LiroyDebugHandle {
     coinsEarned: number;
     distance: number;
     worldId: import('./worlds').WorldId;
+    shieldBreakCooldownTimer: number;
+    turboCooldownTimer: number;
+    invulnTimer: number;
+    turboTimer: number;
   };
 }
 

@@ -195,7 +195,7 @@ function sanitizeUpgrades(raw: unknown): UpgradeLevels {
   if (!raw || typeof raw !== 'object') return {};
   const obj = raw as Record<string, unknown>;
   const out: UpgradeLevels = {};
-  for (const key of ['upg_magnet', 'upg_shield', 'upg_multiplier', 'upg_turbo'] as UpgradeId[]) {
+  for (const key of ['upg_magnet', 'upg_shield', 'upg_multiplier', 'upg_turbo', 'upg_reflex', 'upg_lucky_rod'] as UpgradeId[]) {
     const val = Number(obj[key]);
     if (Number.isFinite(val) && val > 0) {
       out[key] = Math.min(5, Math.floor(val));
@@ -676,7 +676,7 @@ async function tryReserveUsernameSilently(uid: string, desired: string): Promise
 
 function mergeUpgradeLevels(a: UpgradeLevels, b: UpgradeLevels): UpgradeLevels {
   const out: UpgradeLevels = { ...a };
-  for (const key of ['upg_magnet', 'upg_shield', 'upg_multiplier', 'upg_turbo'] as UpgradeId[]) {
+  for (const key of ['upg_magnet', 'upg_shield', 'upg_multiplier', 'upg_turbo', 'upg_reflex', 'upg_lucky_rod'] as UpgradeId[]) {
     const best = Math.max(a[key] ?? 0, b[key] ?? 0);
     if (best > 0) out[key] = best;
   }

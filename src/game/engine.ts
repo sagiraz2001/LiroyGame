@@ -55,7 +55,7 @@ function getTodaySeedKey(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-const TURBO_BASE_DURATION = 3.0;
+const TURBO_BASE_DURATION = 4.5;
 const FEVER_BASE_DURATION = 3.8;
 const HOVER_DURATION = 3.6;
 const GOLDEN_RUSH_DURATION = 4.5;
@@ -212,6 +212,8 @@ export class GameEngine {
   private seagullsSurvived = 0;
   private revivedUsedInRun = false;
   private killedBy: DeathHazardKind | undefined = undefined;
+  private shieldBreakCooldownTimer = 0;
+  private turboCooldownTimer = 0;
 
   // 1,000m Seagull Attack state
   private nextSeagullDist = SEAGULL_EVENT_STEP;
@@ -568,6 +570,8 @@ export class GameEngine {
     this.feverTimer = 0;
     this.boostCooldownTime = 0;
     this.boostCooldownDist = 0;
+    this.shieldBreakCooldownTimer = 0;
+    this.turboCooldownTimer = 0;
     this.boostExpiring = false;
     this.boostWarningBeepStage = 0;
     this.scoreDeltaAccum = 0;
@@ -780,7 +784,7 @@ export class GameEngine {
   }
 
   private getUpgradeMultiplier(): number {
-    return 1 + (this.upgrades.upg_multiplier ?? 0) * 0.15;
+    return 1 + Math.min(5, Math.max(0, this.upgrades.upg_multiplier ?? 0)) * 0.08;
   }
 
   private getCurrentScore(): number {
@@ -921,6 +925,12 @@ export class GameEngine {
       if (this.boostCooldownDist > 0) {
         this.boostCooldownDist = Math.max(0, this.boostCooldownDist - deltaDist);
       }
+      if (this.shieldBreakCooldownTimer > 0) {
+        this.shieldBreakCooldownTimer = Math.max(0, this.shieldBreakCooldownTimer - simDt);
+      }
+      if (this.turboCooldownTimer > 0) {
+        this.turboCooldownTimer = Math.max(0, this.turboCooldownTimer - simDt);
+      }
     }
 
     // Track previous active boost timers so exact exit frame clears ONLY point-blank hazards & starts cooldown
@@ -967,10 +977,15 @@ export class GameEngine {
       this.player.rimFlashTimer = Math.max(0, this.player.rimFlashTimer - simDt);
     }
 
-    const exitedMajor =
+    const exitedTurboOrFever =
       (prevTurbo > 0 && this.player.turboTimer <= 0) ||
-      (prevFever > 0 && this.feverTimer <= 0) ||
+      (prevFever > 0 && this.feverTimer <= 0);
+    const exitedMajor =
+      exitedTurboOrFever ||
       (prevHover > 0 && this.player.hoverBoardTimer <= 0);
+    if (exitedTurboOrFever) {
+      this.turboCooldownTimer = 15.0;
+    }
     if (exitedMajor) {
       this.clearPointBlankHazards();
       this.triggerGlobalBoostCooldown();
@@ -1144,7 +1159,11 @@ export class GameEngine {
       const canSpawnBoost =
         !this.isAnyTimedBuffActive() &&
         !this.isAnyProtectionActive() &&
-        !this.isGlobalBoostCooldownActive();
+        !this.isGlobalBoostCooldownActive() &&
+        this.turboCooldownTimer <= 0 &&
+        this.seagullTimer <= 0;
+      const canSpawnHummus = this.shieldBreakCooldownTimer <= 0;
+      const goldenFishBonusChance = Math.min(5, Math.max(0, this.upgrades.upg_lucky_rod ?? 0)) * 0.04;
       this.spawner.update(
         this.distance,
         this.runTime,
@@ -1155,53 +1174,82 @@ export class GameEngine {
         this.obstacles,
         this.collectibles,
         this.goldenRushTimer > 0,
-        canSpawnBoost
+        canSpawnBoost,
+        canSpawnHummus,
+        goldenFishBonusChance
       );
     }
 
     const proj = this.getProjection(0);
 
-    // Collectibles & Coins (strict aerial fish vertical clearance — NEVER collected while running at y=0!)
-    const magnetLvl = this.upgrades.upg_magnet ?? 0;
-    const passiveMagnetZ = magnetLvl > 0 ? 9 + magnetLvl * 3.8 : 0;
+    // Collectibles & Coins (Strict 3D Magnet Homing + aerial fish jump clearance!)
+    const magnetLvl = Math.min(5, Math.max(0, this.upgrades.upg_magnet ?? 0));
+    const passiveLaneTable = [0, 0.65, 0.80, 0.95, 1.05, 1.18];
+    const passiveZTable = [0, 9, 11, 13, 15, 17];
+    const passiveMaxLane = passiveLaneTable[magnetLvl] ?? 0;
+    const passiveMaxZ = passiveZTable[magnetLvl] ?? 0;
+
+    const targetLane = this.player.laneX;
+    const targetWorldY = this.player.y + (this.player.isSliding ? 0.30 : 0.72);
+    const targetWorldZ = 0;
 
     for (const c of this.collectibles) {
       if (c.collected) continue;
       c.z -= deltaDist;
 
-      const turboPull = this.player.turboTimer > 0 && c.kind !== 'beans' && c.z < 36 && c.z > -2;
-      const superMagnetPull =
-        this.player.magnetTimer > 0 &&
-        (c.kind === 'coin' || c.kind === 'fish' || c.kind === 'banana') &&
-        c.z < 32 &&
-        c.z > -2;
-      const upgradePull =
-        magnetLvl > 0 &&
-        (c.kind === 'coin' || c.kind === 'banana') &&
-        c.yWorld < 1.1 &&
-        c.z < passiveMagnetZ &&
-        c.z > -1.5 &&
-        Math.abs(c.laneX - this.player.laneX) <= 1.25;
+      if (!c.magnetized && c.z > 0) {
+        const dLane = Math.abs(c.laneX - targetLane);
+        const turboEligible =
+          this.player.turboTimer > 0 &&
+          (c.kind === 'coin' || c.kind === 'banana' || c.kind === 'hummus') &&
+          c.z <= 26 &&
+          dLane <= 2.2;
+        const activeMagnetEligible =
+          this.player.magnetTimer > 0 &&
+          (c.kind === 'coin' || c.kind === 'banana' || c.kind === 'hummus' || c.kind === 'beans') &&
+          c.z <= 26 &&
+          dLane <= 2.2;
+        const passiveMagnetEligible =
+          magnetLvl > 0 &&
+          (c.kind === 'coin' || c.kind === 'banana') &&
+          c.z <= passiveMaxZ &&
+          dLane <= passiveMaxLane;
 
-      if (turboPull || superMagnetPull || upgradePull) {
-        c.magnetized = true;
-        c.laneX += (this.player.laneX - c.laneX) * Math.min(1, simDt * (turboPull || superMagnetPull ? 15 : 10 + magnetLvl * 1.5));
-        c.yWorld += (this.player.y + 0.28 - c.yWorld) * Math.min(1, simDt * 12);
-        if (turboPull || superMagnetPull) {
-          c.z -= deltaDist * 0.55;
+        if (turboEligible || activeMagnetEligible || passiveMagnetEligible) {
+          c.magnetized = true;
+          c.magnetTime = 0;
+          c.magnetTrail = [];
         }
-      } else if (c.magnetized) {
-        c.laneX += (this.player.laneX - c.laneX) * Math.min(1, simDt * 15);
       }
 
-      if (c.z <= 2.3 && c.z >= -1.55) {
-        const laneHit = Math.abs(c.laneX - this.player.laneX) < (c.magnetized ? 0.96 : 0.6);
+      if (c.magnetized) {
+        c.magnetTime = (c.magnetTime ?? 0) + simDt;
+        if (!c.magnetTrail) c.magnetTrail = [];
+        c.magnetTrail.unshift({ laneX: c.laneX, z: c.z, yWorld: c.yWorld });
+        if (c.magnetTrail.length > 3) c.magnetTrail.length = 3;
+
+        // Snappy exponential ease-in 3D homing toward Leroy's live torso (lane, worldY, z)
+        const rate = 11 + Math.min(18, (c.magnetTime ?? 0) * 42);
+        const alpha = 1 - Math.exp(-rate * simDt);
+        c.laneX += (targetLane - c.laneX) * alpha;
+        c.yWorld += (targetWorldY - c.yWorld) * alpha;
+        c.z += (targetWorldZ - c.z) * alpha;
+
+        const dist3D = Math.hypot(
+          c.laneX - targetLane,
+          c.yWorld - targetWorldY,
+          c.z - targetWorldZ
+        );
+        if (dist3D <= 0.45 || (c.magnetTime ?? 0) >= 0.42) {
+          this.collectItem(c, proj);
+          continue;
+        }
+      } else if (c.z <= 2.3 && c.z >= -1.55) {
+        const laneHit = Math.abs(c.laneX - this.player.laneX) < 0.6;
         let verticalHit = false;
         const playerHeadY =
           this.player.y + (this.player.isSliding ? PLAYER_SLIDE_HEIGHT : PLAYER_STAND_HEIGHT);
-        if (c.magnetized) {
-          verticalHit = true;
-        } else if (c.yWorld < 0.45) {
+        if (c.yWorld < 0.45) {
           // Ground collectibles: running or sliding grabs cleanly; high jump clears over them
           verticalHit = this.player.y <= 0.85;
         } else if (c.yWorld >= 1.1) {
@@ -1256,17 +1304,21 @@ export class GameEngine {
           this.obstaclesJumped++;
         }
         const laneDist = Math.abs(o.lane - this.player.laneX);
+        const reflexLvl = Math.min(5, Math.max(0, this.upgrades.upg_reflex ?? 0));
+        const nearMissOuter = 1.12 * (1 + reflexLvl * 0.05);
         const nearMiss =
           !o.passed &&
-          ((laneDist > 0.47 && laneDist < 1.12) ||
+          ((laneDist > 0.47 && laneDist < nearMissOuter) ||
             (o.kind === 'low' && this.player.y >= 0.72 && this.player.y < 1.08) ||
             (o.kind === 'high' && this.player.isSliding));
         if (nearMiss && this.tutorialStep === null) {
           o.passed = true;
           this.nearMisses++;
-          this.addScoreDelta(25);
+          const nearMissPts = Math.round(25 * (1 + reflexLvl * 0.2));
+          this.addScoreDelta(nearMissPts);
           if (!this.isAnyProtectionActive() && !this.isGlobalBoostCooldownActive()) {
-            this.feverProgress = Math.min(0.95, this.feverProgress + 0.035);
+            const feverChargeMult = 1 + ([0, 0.1, 0.16, 0.22, 0.28, 0.35][reflexLvl] ?? 0);
+            this.feverProgress = Math.min(0.95, this.feverProgress + 0.035 * feverChargeMult);
           }
           this.player.rimFlashTimer = 0.24;
           if (this.nearMissThrottleTimer <= 0) {
@@ -1413,7 +1465,8 @@ export class GameEngine {
         this.addCoinDelta(2);
         this.sound.playCoin();
       } else {
-        this.player.magnetTimer = MAGNET_DURATION;
+        const turboLvl = Math.min(5, Math.max(0, this.upgrades.upg_turbo ?? 0));
+        this.player.magnetTimer = MAGNET_DURATION + turboLvl * 0.8;
         this.addScoreDelta(35 * mult);
         this.sound.playCoin();
         this.spawnBurst(pos.x, pos.y, 7, ['#22d3ee', '#e0f2fe'], 'star');
@@ -1439,9 +1492,12 @@ export class GameEngine {
         break;
       }
       case 'fish': {
-        const pts = (c.isGolden ? 100 : 50) * mult;
+        const luckyLvl = Math.min(5, Math.max(0, this.upgrades.upg_lucky_rod ?? 0));
+        const fishScoreMult = 1 + luckyLvl * 0.15;
+        const pts = Math.round((c.isGolden ? 100 : 50) * mult * fishScoreMult);
         this.addScoreDelta(pts);
-        this.addCoinDelta(c.isGolden ? 2 : 1);
+        const goldenBonusCoins = c.isGolden ? (luckyLvl >= 5 ? 2 : luckyLvl >= 3 ? 1 : 0) : 0;
+        this.addCoinDelta((c.isGolden ? 2 : 1) + goldenBonusCoins);
         this.player.rodWhip = 1.0;
         this.sound.playFish();
         this.spawnBurst(
@@ -1466,11 +1522,13 @@ export class GameEngine {
         const pts = 40 * mult;
         this.addScoreDelta(pts);
         const alreadyHad = this.player.hasShield;
-        this.player.hasShield = true;
+        if (!alreadyHad) {
+          this.player.hasShield = true;
+        }
         this.sound.playHummus();
         this.spawnBurst(pos.x, pos.y, 7, ['#fde68a', '#f59e0b'], 'circle');
         this.addFloatingText(
-          alreadyHad ? '🥣 חומוס כפול!' : '🛡️ מגן ניגוב!',
+          alreadyHad ? '🥣 חומוס בונוס!' : '🛡️ מגן ניגוב!',
           pos.x,
           pos.y - 18,
           '#fef08a',
@@ -1535,7 +1593,8 @@ export class GameEngine {
     this.player.magnetTimer = 0;
     this.goldenRushTimer = 0;
 
-    this.feverDuration = FEVER_BASE_DURATION + (this.upgrades.upg_turbo ?? 0) * 0.2;
+    const turboLvl = Math.min(5, Math.max(0, this.upgrades.upg_turbo ?? 0));
+    this.feverDuration = FEVER_BASE_DURATION + turboLvl * 0.35;
     this.feverTimer = this.feverDuration;
     this.feverCount++;
     this.feverProgress = 1;
@@ -1557,7 +1616,8 @@ export class GameEngine {
     this.player.magnetTimer = 0;
     this.goldenRushTimer = 0;
 
-    const turboDur = TURBO_BASE_DURATION + (this.upgrades.upg_turbo ?? 0) * 0.25;
+    const turboLvl = Math.min(5, Math.max(0, this.upgrades.upg_turbo ?? 0));
+    const turboDur = TURBO_BASE_DURATION + turboLvl * 0.5;
     this.player.turboCharge = 0;
     this.player.turboTimer = turboDur;
     this.player.turboDuration = turboDur;
@@ -1591,19 +1651,21 @@ export class GameEngine {
     }
 
     if (this.player.hasShield) {
-      const shieldLvl = this.upgrades.upg_shield ?? 0;
+      const shieldLvl = Math.min(5, Math.max(0, this.upgrades.upg_shield ?? 0));
       o.smashed = true;
       o.smashTime = 0;
       o.smashVx = (o.lane <= this.player.laneX ? -1 : 1) * 230;
       o.smashVy = -280;
       o.smashRot = 5.5;
       this.obstaclesSmashed++;
-      this.addScoreDelta(shieldLvl * 25);
+      const shatterBonus = [0, 30, 60, 95, 135, 180][shieldLvl] ?? 0;
+      this.addScoreDelta(shatterBonus);
       this.comboCount = 0;
       this.comboTimer = 0;
       this.feverProgress = Math.max(0, this.feverProgress - 0.35);
       this.player.hasShield = false;
-      this.player.invulnTimer = 1.0 + shieldLvl * 0.35;
+      this.player.invulnTimer = 1.0 + shieldLvl * 0.2;
+      this.shieldBreakCooldownTimer = 18.0;
       this.player.hitTimer = 0.25;
       this.hitStopTimer = 0.035;
       this.shakeMagnitude = Math.max(this.shakeMagnitude, 10);
@@ -2453,6 +2515,22 @@ export class GameEngine {
           magnetized: false,
         });
       },
+      setUpgrades: (upgrades: Partial<UpgradeLevels>) => {
+        engine.upgrades = {
+          ...engine.upgrades,
+          ...upgrades,
+        };
+      },
+      getCollectiblesSnapshot: () =>
+        engine.collectibles.map((c) => ({
+          kind: c.kind,
+          lane: c.lane,
+          laneX: Number(c.laneX.toFixed(3)),
+          z: Number(c.z.toFixed(3)),
+          yWorld: Number(c.yWorld.toFixed(3)),
+          magnetized: Boolean(c.magnetized),
+          collected: Boolean(c.collected),
+        })),
       getPhysicsSnapshot: () => ({
         phase: engine.phase,
         y: Number(engine.player.y.toFixed(3)),
@@ -2465,6 +2543,10 @@ export class GameEngine {
         coinsEarned: engine.coinsEarned,
         distance: Math.floor(engine.distance),
         worldId: engine.equippedWorld,
+        shieldBreakCooldownTimer: Number(engine.shieldBreakCooldownTimer.toFixed(2)),
+        turboCooldownTimer: Number(engine.turboCooldownTimer.toFixed(2)),
+        invulnTimer: Number(engine.player.invulnTimer.toFixed(2)),
+        turboTimer: Number(engine.player.turboTimer.toFixed(2)),
       }),
     };
   }

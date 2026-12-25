@@ -317,3 +317,21 @@ export function GlobeIcon({ size = 18, color }: IconProps = {}) {
   );
 }
 
+export function MagnetIcon({ size = 20, color }: IconProps = {}) {
+  return (
+    <svg className="ui-icon" width={size} height={size} style={iconStyle(size, color)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 15V8a6 6 0 0 1 12 0v7" />
+      <path d="M6 15a2 2 0 0 0 2 2h1a1 1 0 0 0 1-1v-4a1 1 0 0 0-1-1H6" />
+      <path d="M18 15a2 2 0 0 1-2 2h-1a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3" />
+    </svg>
+  );
+}
+
+export function FishHookIcon({ size = 20, color }: IconProps = {}) {
+  return (
+    <svg className="ui-icon" width={size} height={size} style={iconStyle(size, color)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="15" cy="5" r="2" />
+      <path d="M15 7v8a4.5 4.5 0 0 1-9 0v-2l2.5 2" />
+    </svg>
+  );
+}

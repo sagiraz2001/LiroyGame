@@ -80,7 +80,9 @@ export type UpgradeId =
   | 'upg_magnet'
   | 'upg_shield'
   | 'upg_multiplier'
-  | 'upg_turbo';
+  | 'upg_turbo'
+  | 'upg_reflex'
+  | 'upg_lucky_rod';
 
 export type UpgradeLevels = Partial<Record<UpgradeId, number>>;
 
@@ -459,52 +461,90 @@ export const MUSIC_TRACK_ITEMS: readonly ShopItem[] = SHOP_ITEMS.filter(
   (item) => item.category === 'music'
 );
 
-export const UPGRADE_PRICE_CURVE: readonly number[] = [150, 320, 550, 900, 1400];
+export const UPGRADE_PRICE_CURVE: readonly number[] = [150, 300, 550, 900, 1400];
+
+const MAGNET_Z_LEVELS = [0, 9, 11, 13, 15, 17];
+const SHIELD_BONUS_LEVELS = [0, 30, 60, 95, 135, 180];
+const REFLEX_FEVER_LEVELS = [0, 10, 16, 22, 28, 35];
 
 export const UPGRADE_DEFS: readonly UpgradeDef[] = [
   {
     id: 'upg_magnet',
     name: 'מגנט מטבעות קבוע',
-    description: 'מושך מטבעות ובננות אוטומטית מהנתיבים שליד לירוי',
+    description: 'מושך בתלת-ממד מטבעות ובננות מהנתיבים הסמוכים אל לירוי (ללא דגים)',
     badgeEmoji: '🧲',
     accentColor: '#00D4FF',
     maxLevel: 5,
     basePrice: 150,
-    priceStep: 170,
-    effectPerLevelLabel: (lvl) => (lvl === 0 ? 'כבוי' : `טווח +${lvl * 22}%`),
+    priceStep: 150,
+    effectPerLevelLabel: (lvl) =>
+      lvl === 0 ? 'כבוי' : `טווח ${MAGNET_Z_LEVELS[Math.min(5, lvl)]}מ׳`,
   },
   {
     id: 'upg_shield',
     name: 'מגן חומוס משופר',
-    description: 'מאריך את החסינות אחרי ניגוב מכשול ומכפיל נקודות שבירה',
+    description: 'מאריך את חסינות ההתאוששות (עד 2.0ש׳) וניקוד שבירת מכשול',
     badgeEmoji: '🛡️',
     accentColor: '#FFB800',
     maxLevel: 5,
     basePrice: 150,
-    priceStep: 170,
-    effectPerLevelLabel: (lvl) => (lvl === 0 ? 'בסיסי (1.0ש׳)' : `חסינות ${(1 + lvl * 0.35).toFixed(2)}ש׳`),
+    priceStep: 150,
+    effectPerLevelLabel: (lvl) =>
+      lvl === 0
+        ? '1.0ש׳'
+        : `${(1 + Math.min(5, lvl) * 0.2).toFixed(1)}ש׳ · +${SHIELD_BONUS_LEVELS[Math.min(5, lvl)]} נק׳`,
   },
   {
     id: 'upg_multiplier',
     name: 'מאיץ ניקוד קבוע',
-    description: 'מוסיף בונוס ניקוד קבוע לכל איסוף ולמרחק הריצה',
+    description: 'מכפיל ניקוד קבוע למרחק ולאיסופים (עד x1.40, ניקוד בלבד)',
     badgeEmoji: '🚀',
     accentColor: '#00D4FF',
     maxLevel: 5,
     basePrice: 150,
-    priceStep: 170,
-    effectPerLevelLabel: (lvl) => (lvl === 0 ? 'x1.00' : `בונוס +${lvl * 15}%`),
+    priceStep: 150,
+    effectPerLevelLabel: (lvl) =>
+      lvl === 0 ? 'x1.00' : `x${(1 + Math.min(5, lvl) * 0.08).toFixed(2)} (+${Math.min(5, lvl) * 8}%)`,
   },
   {
     id: 'upg_turbo',
     name: 'מיכל טורבו שעועית',
-    description: 'מאריך את משך טורבו השעועית והמגנט המלא',
+    description: 'מאריך את משך טורבו השעועית (עד 7.0ש׳) והמגנט המלא (עד 10.0ש׳)',
     badgeEmoji: '💨',
     accentColor: '#FFB800',
     maxLevel: 5,
     basePrice: 150,
-    priceStep: 170,
-    effectPerLevelLabel: (lvl) => (lvl === 0 ? '3.0 שניות' : `${(3.0 + lvl * 0.25).toFixed(2)} שניות`),
+    priceStep: 150,
+    effectPerLevelLabel: (lvl) =>
+      `טורבו ${(4.5 + Math.min(5, lvl) * 0.5).toFixed(1)}ש׳ · מגנט ${(6.0 + Math.min(5, lvl) * 0.8).toFixed(1)}ש׳`,
+  },
+  {
+    id: 'upg_reflex',
+    name: 'חוש מזח',
+    description: 'מתגמל התחמקות קרובה ממכשולים בניקוד מוגבר וטעינת טירוף מהירה יותר',
+    badgeEmoji: '⚡',
+    accentColor: '#00D4FF',
+    maxLevel: 5,
+    basePrice: 150,
+    priceStep: 150,
+    effectPerLevelLabel: (lvl) =>
+      lvl === 0
+        ? 'בסיסי'
+        : `ניקוד +${Math.min(5, lvl) * 20}% · טירוף +${REFLEX_FEVER_LEVELS[Math.min(5, lvl)]}%`,
+  },
+  {
+    id: 'upg_lucky_rod',
+    name: 'חכת מזל',
+    description: 'מגדילה סיכוי לדג זהב מעופף וניקוד תפיסת דגים בקפיצה',
+    badgeEmoji: '🎣',
+    accentColor: '#FFB800',
+    maxLevel: 5,
+    basePrice: 150,
+    priceStep: 150,
+    effectPerLevelLabel: (lvl) =>
+      lvl === 0
+        ? 'בסיסי'
+        : `זהב +${Math.min(5, lvl) * 4}% · ניקוד +${Math.min(5, lvl) * 15}%${lvl >= 5 ? ' · +2🪙' : lvl >= 3 ? ' · +1🪙' : ''}`,
   },
 ] as const;
 

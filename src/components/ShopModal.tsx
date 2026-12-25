@@ -25,9 +25,14 @@ import {
   BagIcon,
   BoltIcon,
   CrownIcon,
+  FishHookIcon,
+  FlameIcon,
   GlobeIcon,
+  MagnetIcon,
   MusicOnIcon,
+  ShieldIcon,
   SparkleIcon,
+  TargetIcon,
   TrophyIcon,
 } from './Icons';
 
@@ -348,6 +353,25 @@ export function ShopModal({
                 const isMax = currentLevel >= upg.maxLevel || price === null;
                 const canAfford = price !== null && profile.coinsBalance >= price;
 
+                const renderUpgradeIcon = (id: UpgradeId) => {
+                  switch (id) {
+                    case 'upg_magnet':
+                      return <MagnetIcon size={22} color="#ffffff" />;
+                    case 'upg_shield':
+                      return <ShieldIcon size={22} color="#ffffff" />;
+                    case 'upg_turbo':
+                      return <BoltIcon size={22} color="#ffffff" />;
+                    case 'upg_multiplier':
+                      return <FlameIcon size={22} color="#ffffff" />;
+                    case 'upg_reflex':
+                      return <TargetIcon size={22} color="#ffffff" />;
+                    case 'upg_lucky_rod':
+                      return <FishHookIcon size={22} color="#ffffff" />;
+                  }
+                };
+                const currBenefit = upg.effectPerLevelLabel(currentLevel);
+                const nextBenefit = !isMax ? upg.effectPerLevelLabel(currentLevel + 1) : null;
+
                 return (
                   <div
                     key={upg.id}
@@ -355,7 +379,7 @@ export function ShopModal({
                     id={`shop-item-${upg.id}`}
                   >
                     <div className="shop-item-badge" style={{ backgroundColor: upg.accentColor }}>
-                      {upg.badgeEmoji}
+                      {renderUpgradeIcon(upg.id)}
                     </div>
                     <div className="shop-item-info">
                       <div className="shop-item-name">
@@ -365,6 +389,18 @@ export function ShopModal({
                         </span>
                       </div>
                       <div className="shop-item-desc">{upg.description}</div>
+                      <div
+                        className="upgrade-effect-preview"
+                        style={{
+                          fontSize: '0.73rem',
+                          fontWeight: 800,
+                          color: '#38bdf8',
+                          marginTop: 2,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {nextBenefit ? `${currBenefit} ← ${nextBenefit}` : `${currBenefit} (מקסימום)`}
+                      </div>
                       <div className="upgrade-bars" aria-hidden="true">
                         {Array.from({ length: upg.maxLevel }, (_, idx) => (
                           <span
