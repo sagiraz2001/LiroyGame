@@ -1,4 +1,4 @@
-const CACHE_NAME = 'liroy-run-v6';
+const CACHE_NAME = 'liroy-run-v7';
 
 const CORE_ASSETS = [
   '/',

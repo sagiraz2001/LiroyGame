@@ -233,6 +233,7 @@ export class GameEngine {
   private bufferedActionTimer = 0;
 
   private turboZoom = 0;
+  private cameraPanX = 0;
   private shakeMagnitude = 0;
   private shakeX = 0;
   private shakeY = 0;
@@ -346,7 +347,14 @@ export class GameEngine {
   }
 
   private getProjection(cameraLift = 0) {
-    return computeProjection(this.width, this.height, this.turboZoom, cameraLift, this.cameraZoom);
+    return computeProjection(
+      this.width,
+      this.height,
+      this.turboZoom,
+      cameraLift,
+      this.cameraZoom,
+      this.cameraPanX
+    );
   }
 
   public handleResize(): void {
@@ -565,6 +573,7 @@ export class GameEngine {
     this.hitStopTimer = 0;
     this.counts = createInitialCounts();
     this.turboZoom = 0;
+    this.cameraPanX = 0;
     this.shakeMagnitude = 0;
     this.shakeX = 0;
     this.shakeY = 0;
@@ -1066,6 +1075,9 @@ export class GameEngine {
     this.player.laneVel = dt > 0 ? (this.player.laneX - prevX) / dt : 0;
     const targetTilt = Math.max(-0.26, Math.min(0.26, this.player.laneVel * 0.026));
     this.player.tilt += (targetTilt - this.player.tilt) * Math.min(1, dt * 15);
+    // Damped horizontal chase-camera pan (~22% of Leroy's lane offset)
+    const targetPanX = this.player.laneX * 0.22;
+    this.cameraPanX += (targetPanX - this.cameraPanX) * (1 - Math.exp(-dt * 8.5));
 
     // Snappy asymmetric gravity jump physics + coyote time
     if (this.player.isJumping) {
@@ -2080,6 +2092,7 @@ export class GameEngine {
       width: this.width,
       height: this.height,
       cameraZoom: this.cameraZoom,
+      cameraPanX: this.phase === 'start' ? 0 : this.cameraPanX,
       shakeX: this.shakeX,
       shakeY: this.shakeY,
       turboZoom: this.turboZoom,
@@ -2299,13 +2312,14 @@ export class GameEngine {
         const leroyHeightPx = isTitle
           ? proj.isLandscape
             ? Math.min(proj.width * 0.23, proj.height * 0.38)
-            : Math.min(proj.width * 0.42, proj.height * 0.27)
-          : Math.min(proj.trackWidthBottom * 0.41, (proj.yPlayer - proj.yHorizon) * 0.32) *
-            ground.scale;
+            : Math.min(proj.width * 0.44, proj.height * 0.26)
+          : proj.isLandscape
+            ? Math.min(proj.height * 0.34, Math.max(proj.height * 0.24, ground.laneWidth * 1.12))
+            : Math.min(proj.height * 0.255, Math.max(proj.height * 0.215, ground.laneWidth * 1.48));
         const groundY = isTitle
           ? proj.isLandscape
             ? proj.height * 0.72
-            : proj.height * 0.64
+            : proj.height * 0.69
           : ground.y;
         const leroyW = leroyHeightPx * 0.72;
         return {

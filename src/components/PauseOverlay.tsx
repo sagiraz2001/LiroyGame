@@ -21,6 +21,7 @@ interface PauseOverlayProps {
   cameraZoom: CameraZoomMode;
   isLandscape: boolean;
   showGhost?: boolean;
+  closestMissionHint?: string | null;
   onSelectTrack: (trackId: MusicTrackId) => void;
   onToggleShuffle: () => void;
   onToggleLyricsTicker: () => void;
@@ -44,6 +45,7 @@ export function PauseOverlay({
   cameraZoom,
   isLandscape,
   showGhost = true,
+  closestMissionHint,
   onSelectTrack,
   onToggleShuffle,
   onToggleLyricsTicker,
@@ -71,6 +73,12 @@ export function PauseOverlay({
             </p>
           </div>
         </div>
+
+        {closestMissionHint && (
+          <div className="mission-nudge-card" id="pause-mission-hint">
+            <span>יעד קרוב: {closestMissionHint}</span>
+          </div>
+        )}
 
         <div className="pause-grid">
           <div className="pause-settings-col">

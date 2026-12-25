@@ -20,12 +20,14 @@ export interface Projection {
   isLandscape: boolean;
   viewportScale: number;
   cameraZoom: CameraZoomMode;
+  cameraPanX: number;
+  farScale: number;
   centerX: number;
   yHorizon: number;
   yPlayer: number;
   focal: number;
   zMax: number;
-  trackWidthBottom: number;
+  trackWidthBottom: number; // track width at z=0 (player plane, scale=1.0)
   worldHeightUnit: number;
 }
 
@@ -42,32 +44,41 @@ export function computeProjection(
   height: number,
   turboZoom = 0,
   cameraLift = 0,
-  cameraZoom: CameraZoomMode = 'compact'
+  cameraZoom: CameraZoomMode = 'compact',
+  cameraPanX = 0
 ): Projection {
   const isLandscape = width > height * 1.05;
-  const zoomFactor = cameraZoom === 'normal' ? 1.13 : 1.0;
+  // Subtle 5% FOV zoom-out during Turbo/Fever keeps fast runs ultra-readable
+  const zoomFactor = (cameraZoom === 'normal' ? 1.07 : 1.0) * (1 - turboZoom * 0.05);
+  const farScale = 0.20;
 
   let yHorizon: number;
   let yPlayer: number;
-  let trackWidthBottom: number;
+  let targetBottomPierWidth: number;
   let focal: number;
 
   if (isLandscape) {
-    yHorizon = height * (0.205 - turboZoom * 0.018 + cameraLift * 0.012);
-    yPlayer = height * (0.89 + cameraLift * 0.01);
-    trackWidthBottom = Math.min(width * 0.44, height * 0.82) * zoomFactor * (1 + turboZoom * 0.06);
-    focal = 25.0 - turboZoom * 2.5;
+    const pitchShift = Math.min(14, Math.max(0, cameraLift) * 12);
+    yHorizon = height * 0.28 + pitchShift;
+    yPlayer = height * 0.80;
+    targetBottomPierWidth = Math.min(width * 0.68, height * 1.52) * zoomFactor;
+    focal = 21.5 + turboZoom * 1.2;
   } else {
-    const isCompactPhone = width <= 385 || height <= 700;
-    yHorizon = height * ((isCompactPhone ? 0.225 : 0.24) - turboZoom * 0.02 + cameraLift * 0.012);
-    yPlayer = height * ((isCompactPhone ? 0.885 : 0.87) + cameraLift * 0.01);
-    trackWidthBottom = Math.min(width * 0.80, height * 0.44) * zoomFactor * (1 + turboZoom * 0.06);
-    focal = 26.5 - turboZoom * 2.5;
+    const pitchShift = Math.min(16, Math.max(0, cameraLift) * 14);
+    yHorizon = height * 0.29 + pitchShift;
+    yPlayer = height * 0.795;
+    // Wide foreground pier taper (1.14 * W) so railings flare dramatically off bottom edges
+    targetBottomPierWidth = width * 1.14 * zoomFactor;
+    focal = 20.5 + turboZoom * 1.2;
   }
 
-  const viewportScale = Math.max(0.56, Math.min(1.38, trackWidthBottom / 390));
+  const tBottom = (height - yHorizon) / Math.max(80, yPlayer - yHorizon);
+  const scaleBottom = farScale + (1 - farScale) * tBottom;
+  const trackWidthBottom = targetBottomPierWidth / Math.max(1, scaleBottom);
+
+  const viewportScale = Math.max(0.58, Math.min(1.42, trackWidthBottom / 360));
   const pierSpanY = Math.max(120, yPlayer - yHorizon);
-  const worldHeightUnit = Math.min(trackWidthBottom * 0.31, pierSpanY * 0.36);
+  const worldHeightUnit = Math.min(trackWidthBottom * 0.30, pierSpanY * 0.36);
 
   return {
     width,
@@ -75,6 +86,8 @@ export function computeProjection(
     isLandscape,
     viewportScale,
     cameraZoom,
+    cameraPanX,
+    farScale,
     centerX: width * 0.5,
     yHorizon,
     yPlayer,
@@ -91,14 +104,15 @@ export function project(
   z: number,
   yWorld = 0
 ): ProjectedPoint {
-  const clampedZ = Math.max(-9.5, z);
+  const clampedZ = Math.max(-7.5, z);
   const p = proj.focal / (clampedZ + proj.focal);
   const pMin = proj.focal / (proj.zMax + proj.focal);
   const t = (p - pMin) / (1 - pMin);
-  const scale = 0.12 + 0.88 * t;
+  const scale = proj.farScale + (1 - proj.farScale) * t;
   const trackW = proj.trackWidthBottom * scale;
   const laneWidth = trackW / 3;
-  const x = proj.centerX + laneX * laneWidth;
+  // Subtle damped horizontal camera pan shifts foreground pier naturally in 3D perspective
+  const x = proj.centerX + (laneX - proj.cameraPanX) * laneWidth;
   const y =
     proj.yHorizon +
     (proj.yPlayer - proj.yHorizon) * t -
@@ -112,6 +126,7 @@ export interface RenderState {
   width: number;
   height: number;
   cameraZoom?: CameraZoomMode;
+  cameraPanX?: number;
   shakeX: number;
   shakeY: number;
   turboZoom: number;
@@ -273,20 +288,22 @@ export function renderGame(
 ): void {
   const { width, height, time, distance, player, turboZoom, speedRatio, feverActive } = state;
   const cameraLift = Math.min(1, player.y * 0.45);
-  const proj = computeProjection(width, height, turboZoom, cameraLift, state.cameraZoom ?? 'compact');
+  const proj = computeProjection(
+    width,
+    height,
+    turboZoom,
+    cameraLift,
+    state.cameraZoom ?? 'compact',
+    state.cameraPanX ?? 0
+  );
   const env = computeEnvTheme(distance, state.isTitleDemo);
 
-  const pierSway = state.isTitleDemo ? Math.sin(time * 1.4) * 1.5 : Math.sin(time * 2.3) * (1.2 + turboZoom * 1.6);
+  const pierSway = state.isTitleDemo
+    ? Math.sin(time * 1.4) * 1.1
+    : Math.sin(time * 2.3) * (0.9 + turboZoom * 1.2);
 
   ctx.save();
   ctx.translate(state.shakeX, state.shakeY);
-
-  if (turboZoom > 0.005) {
-    const zScale = 1 + turboZoom * 0.045;
-    ctx.translate(width * 0.5, height * 0.5);
-    ctx.scale(zScale, zScale);
-    ctx.translate(-width * 0.5, -height * 0.5);
-  }
 
   // 1. Sky, Sun/Moon, Stars, Clouds, Islands, Seagulls
   drawSkyAndHorizon(ctx, proj, state, env);
@@ -366,19 +383,20 @@ export function renderGame(
       const foot = project(proj, player.laneX, 0, player.y);
       let drawGroundY = ground.y;
       let drawFootY = foot.y;
-      let baseHeight =
-        Math.min(proj.trackWidthBottom * 0.41, (proj.yPlayer - proj.yHorizon) * 0.32) * ground.scale;
-      let drawScale = ground.scale * proj.viewportScale;
+      let baseHeight = proj.isLandscape
+        ? Math.min(proj.height * 0.34, Math.max(proj.height * 0.24, ground.laneWidth * 1.12))
+        : Math.min(proj.height * 0.255, Math.max(proj.height * 0.215, ground.laneWidth * 1.48));
+      let drawScale = Math.max(0.65, baseHeight / 215);
 
       if (state.isTitleDemo) {
         // Showcase framing: keep Leroy 100% centered and unobstructed ABOVE the bottom CTA & dock
-        const showcaseGroundY = proj.isLandscape ? proj.height * 0.72 : proj.height * 0.64;
+        const showcaseGroundY = proj.isLandscape ? proj.height * 0.72 : proj.height * 0.69;
         const lift = ground.y - foot.y;
         drawGroundY = showcaseGroundY;
         drawFootY = showcaseGroundY - lift;
         baseHeight = proj.isLandscape
           ? Math.min(proj.width * 0.23, proj.height * 0.38)
-          : Math.min(proj.width * 0.42, proj.height * 0.27);
+          : Math.min(proj.width * 0.44, proj.height * 0.26);
         drawScale = Math.max(0.65, baseHeight / 215);
       }
 
@@ -562,10 +580,44 @@ function drawSkyAndHorizon(
     ctx.restore();
   }
 
-  // Distant geometric Mediterranean coastline & marina skyline
-  const islandShift = -state.player.laneX * 6;
-  drawCoastalRidge(ctx, width * 0.14 + islandShift, yHorizon + 2, width * 0.25, yHorizon * 0.22, env.islandColorA, env.nightFactor);
-  drawCoastalRidge(ctx, width * 0.86 + islandShift, yHorizon + 2, width * 0.28, yHorizon * 0.26, env.islandColorB, env.nightFactor);
+  // Distant geometric Mediterranean coastline & marina skyline + palms
+  const islandShift = -(state.cameraPanX ?? state.player.laneX * 0.22) * 16;
+  drawCoastalRidge(ctx, width * 0.14 + islandShift, yHorizon + 2, width * 0.28, yHorizon * 0.22, env.islandColorA, env.nightFactor);
+  drawCoastalRidge(ctx, width * 0.86 + islandShift, yHorizon + 2, width * 0.30, yHorizon * 0.26, env.islandColorB, env.nightFactor);
+
+  // Coastal palm tree silhouettes on the left marina ridge
+  ctx.save();
+  const palmColor = env.nightFactor > 0.35 ? 'rgba(15, 23, 42, 0.9)' : 'rgba(13, 52, 62, 0.65)';
+  ctx.strokeStyle = palmColor;
+  ctx.fillStyle = palmColor;
+  const palms = [
+    [width * 0.08 + islandShift, yHorizon - 4, 22, 1],
+    [width * 0.15 + islandShift, yHorizon - 6, 17, -1],
+    [width * 0.22 + islandShift, yHorizon - 3, 14, 1],
+  ];
+  for (const [px, py, ph, lean] of palms) {
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.quadraticCurveTo(px + lean * 4, py - ph * 0.55, px + lean * 6, py - ph);
+    ctx.stroke();
+    const tx = px + lean * 6;
+    const ty = py - ph;
+    for (let f = -2; f <= 2; f++) {
+      const ang = -Math.PI * 0.5 + f * 0.52;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.quadraticCurveTo(
+        tx + Math.cos(ang) * 7,
+        ty + Math.sin(ang) * 5 - 2,
+        tx + Math.cos(ang) * 12,
+        ty + Math.sin(ang) * 8 + 3
+      );
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
 
   // Geometric marina towers silhouette on right horizon
   ctx.save();
@@ -951,10 +1003,10 @@ function drawPierDeck(
     ctx.fill();
   }
 
-  // Sleek semi-transparent lane-guide strips (replaces thick cartoonish dashed white road lines)
+  // Sleek semi-transparent lane-guide strips extending past the bottom edge
   for (const laneEdge of [-0.5, 0.5]) {
     const f = project(proj, laneEdge, proj.zMax, 0);
-    const n = project(proj, laneEdge, -5.5, 0);
+    const n = project(proj, laneEdge, -7.2, 0);
     const guideGrad = ctx.createLinearGradient(f.x, f.y, n.x, n.y);
     if (feverActive) {
       guideGrad.addColorStop(0, 'rgba(255, 184, 0, 0.12)');
@@ -974,10 +1026,10 @@ function drawPierDeck(
     ctx.stroke();
   }
 
-  // Brushed-metal + wood side railings with embedded LED strips
+  // Brushed-metal + wood side railings angling naturally off bottom-left and bottom-right edges
   for (const side of [-1, 1] as const) {
     const f = project(proj, side * 1.5, proj.zMax, 0);
-    const n = project(proj, side * 1.5, -5.5, 0);
+    const n = project(proj, side * 1.5, -7.2, 0);
     ctx.strokeStyle = env.nightFactor > 0.35 ? '#131a26' : '#583011';
     ctx.lineWidth = Math.max(4, proj.trackWidthBottom * 0.024);
     ctx.beginPath();
@@ -1000,13 +1052,13 @@ function drawPierDeck(
 
   // Scrolling brushed-metal/wood pier posts & cables
   const postSpacing = 12;
-  const firstPost = Math.floor(distance / postSpacing);
-  const lastPost = firstPost + Math.ceil(proj.zMax / postSpacing) + 1;
+  const firstPost = Math.floor((distance - 7) / postSpacing);
+  const lastPost = firstPost + Math.ceil((proj.zMax + 8) / postSpacing) + 1;
   const ropeBounce = Math.sin(time * 3.6) * 3.0;
 
   for (let i = lastPost; i >= firstPost; i--) {
     const z = i * postSpacing - distance;
-    if (z <= -5 || z >= proj.zMax) continue;
+    if (z <= -7.2 || z >= proj.zMax) continue;
 
     const nextZ = (i + 1) * postSpacing - distance;
 

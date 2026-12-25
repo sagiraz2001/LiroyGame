@@ -7,7 +7,7 @@ import { DEFAULT_TRACK_ID, MusicTrackId, UpgradeId } from './game/shopCatalog';
 import { CameraZoomMode, DuelTarget, HudSnapshot, InputAction, PlayerProfile, RunStats } from './game/types';
 import { ACHIEVEMENTS, hasClaimableAchievement, TIER_REWARDS } from './services/achievementsService';
 import { canClaimDailyReward } from './services/dailyRewardService';
-import { hasClaimableMission } from './services/missionsService';
+import { getClosestMissionHint, hasClaimableMission } from './services/missionsService';
 import {
   loadCameraZoom,
   saveCameraZoom,
@@ -974,6 +974,7 @@ export function App() {
           cameraZoom={cameraZoom}
           isLandscape={viewport.isLandscape}
           showGhost={profile.showGhost !== false}
+          closestMissionHint={getClosestMissionHint(profile)}
           onSelectTrack={handleSelectTrackMidRun}
           onToggleShuffle={handleToggleShuffle}
           onToggleLyricsTicker={handleToggleLyricsTicker}
